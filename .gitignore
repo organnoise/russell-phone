@@ -1,0 +1,6 @@
+# PlatformIO
+.pio/
+.vscode/
+
+# macOS
+.DS_Store

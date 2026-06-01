@@ -1,0 +1,221 @@
+#include "webdav.h"
+#include "config.h"
+#include <WiFi.h>
+#include <SD.h>
+#include <Arduino.h>
+
+static WiFiServer davServer(WEBDAV_PORT);
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+static String urlDecode(const String& s) {
+  String out;
+  for (int i = 0; i < (int)s.length(); i++) {
+    if (s[i] == '%' && i + 2 < (int)s.length()) {
+      char h[3] = {s[i+1], s[i+2], 0};
+      out += (char)strtol(h, nullptr, 16);
+      i += 2;
+    } else if (s[i] == '+') {
+      out += ' ';
+    } else {
+      out += s[i];
+    }
+  }
+  return out;
+}
+
+static String mimeFor(const String& path) {
+  if (path.endsWith(".wav")  || path.endsWith(".WAV"))  return "audio/wav";
+  if (path.endsWith(".html") || path.endsWith(".htm"))  return "text/html";
+  if (path.endsWith(".js"))                             return "application/javascript";
+  if (path.endsWith(".css"))                            return "text/css";
+  if (path.endsWith(".json"))                           return "application/json";
+  return "application/octet-stream";
+}
+
+static String davPropXml(const String& href, bool isDir, size_t size = 0) {
+  String x = "<D:response><D:href>" + href + "</D:href>"
+             "<D:propstat><D:prop>";
+  if (isDir) {
+    x += "<D:resourcetype><D:collection/></D:resourcetype>";
+  } else {
+    x += "<D:resourcetype/>";
+    x += "<D:getcontentlength>" + String(size) + "</D:getcontentlength>";
+    x += "<D:getcontenttype>" + mimeFor(href) + "</D:getcontenttype>";
+  }
+  String name = href;
+  int sl = name.lastIndexOf('/');
+  if (sl >= 0) name = name.substring(sl + 1);
+  x += "<D:displayname>" + name + "</D:displayname>";
+  x += "</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>";
+  return x;
+}
+
+// ── Request handler ───────────────────────────────────────────────────────────
+
+static void handleDavClient(WiFiClient& client) {
+  String reqLine = client.readStringUntil('\n'); reqLine.trim();
+  int s1 = reqLine.indexOf(' '), s2 = reqLine.lastIndexOf(' ');
+  if (s1 < 0 || s2 <= s1) return;
+
+  String method = reqLine.substring(0, s1);
+  String path   = urlDecode(reqLine.substring(s1 + 1, s2));
+  if (path.isEmpty()) path = "/";
+
+  String depth = "0", destination = "";
+  size_t contentLen = 0;
+
+  while (client.connected()) {
+    String line = client.readStringUntil('\n'); line.trim();
+    if (line.isEmpty()) break;
+    String ll = line; ll.toLowerCase();
+    if      (ll.startsWith("depth:"))          { depth = line.substring(6); depth.trim(); }
+    else if (ll.startsWith("destination:"))    {
+      destination = line.substring(12); destination.trim();
+      int ps = destination.indexOf('/', 7);
+      if (ps >= 0) destination = urlDecode(destination.substring(ps));
+    }
+    else if (ll.startsWith("content-length:")) { contentLen = line.substring(15).toInt(); }
+  }
+
+  // OPTIONS
+  if (method == "OPTIONS") {
+    client.print("HTTP/1.1 200 OK\r\n"
+                 "DAV: 1, 2\r\n"
+                 "Allow: OPTIONS, GET, HEAD, PUT, DELETE, MOVE, MKCOL, PROPFIND, LOCK, UNLOCK\r\n"
+                 "Content-Length: 0\r\n\r\n");
+    return;
+  }
+
+  // PROPFIND
+  if (method == "PROPFIND") {
+    bool isDir = false, exists = false;
+    if (path == "/") { isDir = exists = true; }
+    else { File f = SD.open(path); if (f) { isDir = f.isDirectory(); exists = true; f.close(); } }
+    if (!exists) { client.print("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"); return; }
+
+    String href = path;
+    if (isDir && !href.endsWith("/")) href += "/";
+    String body = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                  "<D:multistatus xmlns:D=\"DAV:\">";
+    body += davPropXml(href, isDir);
+
+    if (depth == "1" && isDir) {
+      File dir = SD.open(path == "/" ? "/" : path);
+      if (dir) {
+        for (File e = dir.openNextFile(); e; e = dir.openNextFile()) {
+          String eName = String(e.name());
+          String eHref = (path.endsWith("/") ? path : path + "/") + eName;
+          body += davPropXml(e.isDirectory() ? eHref + "/" : eHref, e.isDirectory(), e.size());
+        }
+        dir.close();
+      }
+    }
+    body += "</D:multistatus>";
+    client.print("HTTP/1.1 207 Multi-Status\r\n"
+                 "Content-Type: application/xml; charset=utf-8\r\n"
+                 "Content-Length: " + String(body.length()) + "\r\n\r\n");
+    client.print(body);
+    return;
+  }
+
+  // GET / HEAD
+  if (method == "GET" || method == "HEAD") {
+    File f = SD.open(path);
+    if (!f || f.isDirectory()) { if (f) f.close(); client.print("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"); return; }
+    client.print("HTTP/1.1 200 OK\r\nContent-Type: " + mimeFor(path) +
+                 "\r\nContent-Length: " + String(f.size()) + "\r\n\r\n");
+    if (method == "GET") {
+      uint8_t buf[512];
+      while (f.available()) { int n = f.read(buf, sizeof(buf)); client.write(buf, n); }
+    }
+    f.close();
+    return;
+  }
+
+  // PUT
+  if (method == "PUT") {
+    if (SD.exists(path)) SD.remove(path);
+    File f = SD.open(path, FILE_WRITE);
+    if (!f) { client.print("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n"); return; }
+    size_t rem = contentLen;
+    uint8_t buf[512];
+    while (rem > 0 && client.connected()) {
+      int n = client.readBytes(buf, min(rem, (size_t)512));
+      f.write(buf, n); rem -= n;
+    }
+    f.close();
+    Serial.printf("DAV PUT: %s\n", path.c_str());
+    client.print("HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n");
+    return;
+  }
+
+  // DELETE
+  if (method == "DELETE") {
+    client.print(SD.remove(path) ? "HTTP/1.1 204 No Content\r\n\r\n"
+                                 : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+    return;
+  }
+
+  // MOVE (copy + delete — SD has no rename)
+  if (method == "MOVE") {
+    if (destination.isEmpty()) { client.print("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"); return; }
+    File fsrc = SD.open(path);
+    if (!fsrc) { client.print("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"); return; }
+    if (SD.exists(destination)) SD.remove(destination);
+    File fdst = SD.open(destination, FILE_WRITE);
+    uint8_t buf[512];
+    while (fsrc.available()) { int n = fsrc.read(buf, sizeof(buf)); fdst.write(buf, n); }
+    fsrc.close(); fdst.close(); SD.remove(path);
+    client.print("HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n");
+    return;
+  }
+
+  // MKCOL
+  if (method == "MKCOL") {
+    client.print(SD.mkdir(path) ? "HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n"
+                                : "HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\n\r\n");
+    return;
+  }
+
+  // LOCK — stub so macOS Finder can write
+  if (method == "LOCK") {
+    String body = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+      "<D:prop xmlns:D=\"DAV:\"><D:lockdiscovery><D:activelock>"
+      "<D:locktype><D:write/></D:locktype><D:lockscope><D:exclusive/></D:lockscope>"
+      "<D:depth>0</D:depth><D:timeout>Second-3600</D:timeout>"
+      "<D:locktoken><D:href>urn:uuid:russellphone-lock</D:href></D:locktoken>"
+      "</D:activelock></D:lockdiscovery></D:prop>";
+    client.print("HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\n"
+                 "Lock-Token: <urn:uuid:russellphone-lock>\r\n"
+                 "Content-Length: " + String(body.length()) + "\r\n\r\n");
+    client.print(body);
+    return;
+  }
+
+  // UNLOCK
+  if (method == "UNLOCK") { client.print("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"); return; }
+
+  client.print("HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\n\r\n");
+}
+
+// ── FreeRTOS task ─────────────────────────────────────────────────────────────
+
+static void davTask(void*) {
+  davServer.begin();
+  Serial.printf("WebDAV on port %d  —  http://" HOSTNAME ".local:%d\n", WEBDAV_PORT, WEBDAV_PORT);
+  while (true) {
+    WiFiClient client = davServer.accept();
+    if (client) {
+      client.setTimeout(5000);
+      handleDavClient(client);
+      client.flush();
+      client.stop();
+    }
+    vTaskDelay(5 / portTICK_PERIOD_MS);
+  }
+}
+
+void startDavTask() {
+  xTaskCreate(davTask, "webdav", 8192, nullptr, 1, nullptr);
+}
