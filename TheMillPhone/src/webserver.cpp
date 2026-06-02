@@ -91,15 +91,69 @@ void setupWebServer() {
       if (index == 0 && len == total) {
         JsonDocument doc;
         if (deserializeJson(doc, data, len) == DeserializationError::Ok) {
-          settings.masterGain   = doc["masterGain"]  | settings.masterGain;
           settings.startDelayMs = doc["startDelay"]  | settings.startDelayMs;
           settings.fadeInMs     = doc["fadeInMs"]    | settings.fadeInMs;
           settings.fadeOutMs    = doc["fadeOutMs"]   | settings.fadeOutMs;
+          float newGain         = doc["masterGain"]  | settings.masterGain;
+          setTargetGain(newGain);   // updates settings.masterGain AND applies to output
           saveFullConfig();
         }
       }
     }
   );
+
+  // ── Live gain update — value passed as query param to avoid body callback issues
+  server.on("/api/settings/gain", HTTP_POST, [](AsyncWebServerRequest* req) {
+    if (req->hasParam("v")) {
+      float g = req->getParam("v")->value().toFloat();
+      Serial.printf("gain -> %.2f\n", g);
+      setTargetGain(g);
+    }
+    req->send(200, "application/json", "{\"ok\":true}");
+  });
+
+  // ── Test tone / noise ────────────────────────────────────────────────────
+  server.on("/api/test", HTTP_POST,
+    [](AsyncWebServerRequest* req) { req->send(200, "application/json", "{\"ok\":true}"); },
+    nullptr,
+    [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
+      if (index == 0 && len == total) {
+        JsonDocument doc;
+        if (deserializeJson(doc, data, len) == DeserializationError::Ok) {
+          String type = doc["type"] | "stop";
+          if      (type == "tone")  playTestTone(doc["freq"] | 1000);
+          else if (type == "noise") playTestNoise();
+          else                      stopTest();
+        }
+      }
+    }
+  );
+
+  // ── Test file playback ───────────────────────────────────────────────────
+  server.on("/api/test/file", HTTP_POST, [](AsyncWebServerRequest* req) {
+    bool hasName = req->hasParam("name");
+    Serial.printf("/api/test/file hit  hasName=%d  name=%s\n",
+      hasName, hasName ? req->getParam("name")->value().c_str() : "");
+    if (hasName) playTestFile(req->getParam("name")->value().c_str());
+    req->send(200, "application/json", "{\"ok\":true}");
+  });
+
+  server.on("/api/test/seek", HTTP_POST, [](AsyncWebServerRequest* req) {
+    if (req->hasParam("pos"))
+      audioSeek((uint32_t)req->getParam("pos")->value().toInt());
+    req->send(200, "application/json", "{\"ok\":true}");
+  });
+
+  server.on("/api/test/status", HTTP_GET, [](AsyncWebServerRequest* req) {
+    AudioProgress p = audioGetProgress();
+    JsonDocument doc;
+    doc["playing"]  = p.playing;
+    doc["pos"]      = p.pos;
+    doc["size"]     = p.size;
+    doc["byteRate"] = p.byteRate;
+    String j; serializeJson(doc, j);
+    req->send(200, "application/json", j);
+  });
 
   // ── Audio file list (from /audio/ folder on SD) ──────────────────────────
   server.on("/api/files", HTTP_GET, [](AsyncWebServerRequest* req) {

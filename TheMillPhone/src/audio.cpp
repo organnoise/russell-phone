@@ -1,22 +1,35 @@
 #include "audio.h"
+#include "audio_test.h"
 #include "config.h"
 #include "storage.h"
+#include <AudioFileSource.h>
 #include <AudioFileSourceSD.h>
 #include <AudioGeneratorWAV.h>
 #include <AudioOutputI2S.h>
 #include <SD.h>
 
 static AudioGeneratorWAV* wav          = nullptr;
-static AudioFileSourceSD* src          = nullptr;
+static AudioFileSource*   src          = nullptr;
 static AudioOutputI2S*    out          = nullptr;
 static FadeState          fadeState    = IDLE;
 static float              currentGain  = 0.0f;
-static int                pendingButton  = -1;  // queued after fade-out
-static int                delayedButton  = -1;  // queued after start delay
+static int                pendingButton  = -1;
+static int                delayedButton  = -1;
 static unsigned long      delayedStartMs = 0;
 static int                activeButton   = -1;
-static int                selectedButton = 0;   // default: button 1 pre-selected
+static int                selectedButton = 0;
 static unsigned long      lastFadeMs     = 0;
+
+// Cross-core safe test request — written by webserver (Core 0), read by loop (Core 1)
+enum TestCmd { TEST_NONE = 0, TEST_TONE, TEST_NOISE, TEST_STOP, TEST_FILE };
+static volatile TestCmd testCmd      = TEST_NONE;
+static volatile int     testFreq     = 1000;
+static volatile bool    pendingSeek  = false;
+static volatile uint32_t seekPos     = 0;
+static char             testFilePath[128] = "";
+static uint32_t         audioByteRate    = 44100;
+
+static void startGenerator(AudioFileSourceGenerator::Mode mode, int freq = 1000);  // forward decl
 
 int  getActiveButton()   { return activeButton; }
 int  getSelectedButton() { return selectedButton; }
@@ -109,6 +122,41 @@ void stopAndFadeOut() {
 }
 
 void updateFade() {
+  // Process cross-core test requests (set by webserver on Core 0)
+  if (pendingSeek) {
+    pendingSeek = false;
+    if (src && fadeState != IDLE) src->seek((int32_t)seekPos, SEEK_SET);
+  }
+
+  if (testCmd != TEST_NONE) {
+    TestCmd cmd = testCmd;
+    testCmd = TEST_NONE;
+    if      (cmd == TEST_TONE)  startGenerator(AudioFileSourceGenerator::TONE, testFreq);
+    else if (cmd == TEST_NOISE) startGenerator(AudioFileSourceGenerator::WHITE_NOISE);
+    else if (cmd == TEST_FILE)  {
+      Serial.printf("TEST_FILE processing: '%s'\n", testFilePath);
+      stopAudioInternal();
+      src = new AudioFileSourceSD(testFilePath);
+      wav = new AudioGeneratorWAV();
+      currentGain = 0.0f; out->SetGain(0.0f);
+      // Read byte rate from WAV header (bytes 28-31) before decoder consumes it
+      uint8_t hdr[32];
+      if (src->read(hdr, 32) == 32) {
+        uint32_t br = hdr[28] | ((uint32_t)hdr[29]<<8) | ((uint32_t)hdr[30]<<16) | ((uint32_t)hdr[31]<<24);
+        audioByteRate = (br > 0) ? br : 44100;
+      }
+      src->seek(0, SEEK_SET);
+      if (wav->begin(src, out)) {
+        fadeState = FADE_IN; lastFadeMs = millis(); activeButton = -1;
+        Serial.printf("Test file: %s  byteRate=%u\n", testFilePath, audioByteRate);
+      } else {
+        Serial.printf("Failed to open: %s\n", testFilePath);
+        stopAudioInternal();
+      }
+    }
+    else stopAndFadeOut();
+  }
+
   // Check start-delay timer (handset-up delay before audio begins)
   if (delayedButton >= 0 && fadeState == IDLE) {
     if (millis() - delayedStartMs >= (unsigned long)settings.startDelayMs) {
@@ -173,4 +221,49 @@ void updateFade() {
 
     default: break;
   }
+}
+
+// ─── Test tone / noise ────────────────────────────────────────────────────────
+
+static void startGenerator(AudioFileSourceGenerator::Mode mode, int freq) {
+  stopAudioInternal();
+  audioByteRate = 22050 * 2;  // generator: 22050 Hz mono 16-bit
+  src = new AudioFileSourceGenerator(mode, freq);
+  wav = new AudioGeneratorWAV();
+  currentGain = 0.0f;
+  out->SetGain(0.0f);
+  if (wav->begin(src, out)) {
+    fadeState    = FADE_IN;
+    lastFadeMs   = millis();
+    activeButton = -1;  // test mode — no button active
+    Serial.printf("Test: %s %dHz\n",
+      mode == AudioFileSourceGenerator::TONE ? "tone" : "noise", freq);
+  } else {
+    stopAudioInternal();
+  }
+}
+
+// Called from webserver (Core 0) — only sets flags, never touches audio objects
+void playTestTone(int freqHz)      { testFreq = freqHz; testCmd = TEST_TONE; }
+void playTestNoise()                {                    testCmd = TEST_NOISE; }
+void stopTest()                     {                    testCmd = TEST_STOP; }
+void playTestFile(const char* name) {
+  snprintf(testFilePath, sizeof(testFilePath), "%s/%s", AUDIO_PATH, name);
+  testCmd = TEST_FILE;
+}
+void audioSeek(uint32_t pos) { seekPos = pos; pendingSeek = true; }
+
+AudioProgress audioGetProgress() {
+  if (fadeState == IDLE || !src) return {false, 0, 0, 0};
+  return {true, src->getPos(), src->getSize(), audioByteRate};
+}
+
+void setTargetGain(float g) {
+  settings.masterGain = g;
+  Serial.printf("setTargetGain(%.2f)  fadeState=%d  effective=%.2f\n",
+    g, (int)fadeState, effectiveGain());
+  if (out && (fadeState == PLAYING || fadeState == FADE_IN))
+    out->SetGain(effectiveGain());
+  else
+    Serial.println("  -> gain NOT applied (not playing)");
 }

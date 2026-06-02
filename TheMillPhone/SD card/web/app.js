@@ -10,7 +10,6 @@ function goTab(el, name) {
   el.classList.add('active');
   if (name === 'files')    loadFiles();
   if (name === 'wifi')     loadStatus();
-  if (name === 'settings') loadSettings();
 }
 
 // ── Toast ─────────────────────────────────────────────────────────────────────
@@ -111,6 +110,7 @@ async function loadFiles() {
     sdFiles = await fetch('/api/files').then(r => r.json());
     renderFiles();
     renderButtons();
+    populateTestFiles(sdFiles);
   } catch { toast('Could not load file list', 'err'); }
 }
 
@@ -162,6 +162,157 @@ dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dra
 dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('drag'); startUpload(e.dataTransfer.files[0]); });
 
 // ── Settings tab ──────────────────────────────────────────────────────────────
+
+// Live settings: all updates debounced and sent immediately to MCU
+let gainDebounce, fadeDebounce;
+
+function onGainSlider(el) {
+  document.getElementById('gainVal').textContent = parseFloat(el.value).toFixed(2);
+  clearTimeout(gainDebounce);
+  gainDebounce = setTimeout(() => onSettingChange(), 80);
+}
+
+function onSettingChange() {
+  clearTimeout(fadeDebounce);
+  fadeDebounce = setTimeout(() => {
+    const obj = {
+      masterGain: parseFloat(document.getElementById('masterGain').value),
+      startDelay: parseInt(document.getElementById('startDelay').value),
+      fadeInMs: parseInt(document.getElementById('fadeInMs').value),
+      fadeOutMs: parseInt(document.getElementById('fadeOutMs').value)
+    };
+    fetch('/api/settings', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(obj)
+    });
+  }, 200);
+}
+
+let activeTestId = null;
+
+async function testAudio(type, freq) {
+  const body = freq ? {type, freq} : {type};
+  await fetch('/api/test', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify(body)
+  });
+
+  if (type === 'stop') { stopProgressPolling(); resetScrub(); }
+
+  // Work out which button ID is now active
+  const newId = type === 'stop' ? null
+    : type === 'noise' ? 'test-noise'
+    : `test-tone-${freq}`;
+
+  activeTestId = newId;
+
+  // Reset all test buttons to secondary
+  ['test-tone-1000','test-tone-440','test-noise'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.classList.remove('btn-primary');
+    btn.classList.add('btn-secondary');
+  });
+
+  // Highlight the active one
+  if (newId) {
+    const active = document.getElementById(newId);
+    if (active) {
+      active.classList.remove('btn-secondary');
+      active.classList.add('btn-primary');
+    }
+  }
+
+  // Update status text
+  const labels = {'test-tone-1000':'1kHz tone', 'test-tone-440':'440Hz tone', 'test-noise':'white noise'};
+  const status = document.getElementById('testStatus');
+  if (status) {
+    status.textContent = newId
+      ? `Playing ${labels[newId]} — adjust Volume slider to set level.`
+      : 'Use with the Volume slider above to set gain before wiring the phone.';
+  }
+}
+
+// ── File playback ─────────────────────────────────────────────────────────────
+
+let progressTimer = null;
+let currentFileSize = 0;
+let currentByteRate = 44100;
+let isScrubbing = false;
+
+function populateTestFiles(files) {
+  const sel = document.getElementById('testFileSelect');
+  if (!sel) return;
+  const current = sel.value;
+  sel.innerHTML = '<option value="">— select file —</option>' +
+    files.map(f => `<option value="${f.name}"${f.name===current?' selected':''}>${f.name}</option>`).join('');
+}
+
+async function playTestFileBtn() {
+  const sel = document.getElementById('testFileSelect');
+  if (!sel || !sel.value) { toast('Select a file first', 'err'); return; }
+  const btn = document.getElementById('test-file-play');
+  if (btn) { btn.classList.remove('btn-secondary'); btn.classList.add('btn-primary'); }
+  await fetch(`/api/test/file?name=${encodeURIComponent(sel.value)}`, { method: 'POST' });
+  currentFileSize = 0;
+  startProgressPolling();
+}
+
+function startProgressPolling() {
+  stopProgressPolling();
+  progressTimer = setInterval(pollProgress, 500);
+}
+
+function stopProgressPolling() {
+  if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+}
+
+async function pollProgress() {
+  try {
+    const p = await fetch('/api/test/status').then(r => r.json());
+    if (!p.playing) { stopProgressPolling(); resetScrub(); return; }
+    currentFileSize = p.size;
+    if (p.byteRate > 0) currentByteRate = p.byteRate;
+    if (!isScrubbing && p.size > 0) {
+      const pct = p.pos / p.size;
+      document.getElementById('testScrub').value = Math.round(pct * 1000);
+      document.getElementById('testTimePos').textContent = formatTime(p.pos, currentByteRate);
+      document.getElementById('testTimeDur').textContent = formatTime(p.size, currentByteRate);
+    }
+  } catch {}
+}
+
+function onScrub(el) {
+  isScrubbing = true;
+  if (currentFileSize > 0) {
+    const targetPos = Math.round((el.value / 1000) * currentFileSize);
+    document.getElementById('testTimePos').textContent = formatTime(targetPos, currentByteRate);
+  }
+  clearTimeout(onScrub._t);
+  onScrub._t = setTimeout(() => {
+    if (currentFileSize > 0) {
+      const targetPos = Math.round((el.value / 1000) * currentFileSize);
+      fetch(`/api/test/seek?pos=${targetPos}`, { method: 'POST' });
+    }
+    isScrubbing = false;
+  }, 150);
+}
+
+function resetScrub() {
+  document.getElementById('testScrub').value = 0;
+  document.getElementById('testTimePos').textContent = '0:00';
+  document.getElementById('testTimeDur').textContent = '0:00';
+  const btn = document.getElementById('test-file-play');
+  if (btn) { btn.classList.remove('btn-primary'); btn.classList.add('btn-secondary'); }
+}
+
+function formatTime(bytes, byteRate) {
+  const rate = byteRate || 44100;
+  const secs = Math.max(0, bytes - 44) / rate;
+  const m = Math.floor(secs / 60), s = Math.floor(secs % 60);
+  return `${m}:${s.toString().padStart(2,'0')}`;
+}
+
 async function loadSettings() {
   try {
     const s = await fetch('/api/settings').then(r => r.json());
@@ -246,15 +397,27 @@ async function removeWifi(ssid) {
 // ── Init ──────────────────────────────────────────────────────────────────────
 async function loadAll() {
   try {
-    const [cfg, files] = await Promise.all([
+    const [cfg, files, sets] = await Promise.all([
       fetch('/api/config').then(r => r.json()),
-      fetch('/api/files').then(r => r.json())
+      fetch('/api/files').then(r => r.json()),
+      fetch('/api/settings').then(r => r.json())
     ]);
     btnConfig = cfg.buttons || [];
     wifiList  = cfg.wifi    || [];
     sdFiles   = files;
+
+    // Populate settings form
+    document.getElementById('masterGain').value = sets.masterGain;
+    document.getElementById('gainVal').textContent = parseFloat(sets.masterGain).toFixed(2);
+    document.getElementById('startDelay').value = sets.startDelay;
+    document.getElementById('fadeInMs').value = sets.fadeInMs;
+    document.getElementById('fadeInVal').textContent = sets.fadeInMs + 'ms';
+    document.getElementById('fadeOutMs').value = sets.fadeOutMs;
+    document.getElementById('fadeOutVal').textContent = sets.fadeOutMs + 'ms';
+
     renderButtons();
     renderFiles();
+    populateTestFiles(sdFiles);
   } catch { toast('Could not reach device', 'err'); }
   loadStatus();
 }
