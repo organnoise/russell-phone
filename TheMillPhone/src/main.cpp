@@ -13,8 +13,10 @@
 void setup() {
   Serial.begin(115200);
 
+  Serial.printf("SD pins — CS:%d SCK:%d MOSI:%d MISO:%d\n",
+    PIN_SD_CS, PIN_SD_SCK, PIN_SD_MOSI, PIN_SD_MISO);
   SPI.begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
-  if (!SD.begin(PIN_SD_CS)) {
+  if (!SD.begin(PIN_SD_CS, SPI, 4000000)) {  // 4MHz — safe for most modules
     Serial.println("SD card mount failed — halting");
     while (true) delay(1000);
   }

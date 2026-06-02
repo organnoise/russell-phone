@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Mill Phone</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <h1>&#9743; The Mill Phone</h1>
+  <span class="handset-icon" id="handsetIcon" title="Handset status">&#9742;</span>
+  <span id="staLabel" style="font-size:.76em;color:#555"></span>
+  <div class="dot" id="dot"></div>
+</header>
+
+<nav>
+  <button class="active" onclick="goTab(this,'buttons')">Buttons</button>
+  <button onclick="goTab(this,'files')">Files</button>
+  <button onclick="goTab(this,'settings')">Settings</button>
+  <button onclick="goTab(this,'wifi')">WiFi</button>
+</nav>
+
+<!-- ── BUTTONS TAB ───────────────────────────────────────────────────────── -->
+<div id="tab-buttons" class="tab active">
+  <div class="card">
+    <div class="card-title">Button Assignments</div>
+    <div id="btnRows"><div class="empty">Loading…</div></div>
+  </div>
+  <div class="actions">
+    <button class="btn btn-primary" onclick="saveButtons()">Save Assignments</button>
+    <button class="btn btn-secondary" onclick="loadAll()">Refresh</button>
+  </div>
+</div>
+
+<!-- ── FILES TAB ─────────────────────────────────────────────────────────── -->
+<div id="tab-files" class="tab">
+  <div class="card">
+    <div class="card-title">Audio Files  <span style="color:#555;font-style:italic;font-size:.9em">/audio/ on SD card</span></div>
+    <div id="fileList"><div class="empty">Loading…</div></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Upload .wav File</div>
+    <div class="upload-zone" id="dropZone" onclick="document.getElementById('filePicker').click()">
+      Tap to choose a .wav file — or drag &amp; drop
+      <input type="file" id="filePicker" accept=".wav,.WAV" hidden onchange="startUpload(this.files[0])">
+    </div>
+    <progress id="prog" max="100"></progress>
+    <div class="upload-status" id="uploadStatus"></div>
+  </div>
+</div>
+
+<!-- ── SETTINGS TAB ───────────────────────────────────────────────────────── -->
+<div id="tab-settings" class="tab">
+  <div class="card">
+    <div class="card-title">Playback</div>
+
+    <div class="setting-row">
+      <span class="setting-label">Volume</span>
+      <input type="range" id="masterGain" min="0" max="4" step="0.05" value="1"
+             oninput="document.getElementById('gainVal').textContent=parseFloat(this.value).toFixed(2)">
+      <span class="setting-val" id="gainVal">1.00</span>
+    </div>
+
+    <div class="setting-row">
+      <span class="setting-label">Start Delay</span>
+      <input type="number" id="startDelay" min="0" max="10000" step="100" value="500">
+      <span class="setting-val">ms</span>
+    </div>
+    <p class="setting-hint" style="padding:0 0 8px 100px">
+      Pause between handset lift and audio starting
+    </p>
+
+    <div class="setting-row">
+      <span class="setting-label">Fade In</span>
+      <input type="range" id="fadeInMs" min="0" max="2000" step="10" value="80"
+             oninput="document.getElementById('fadeInVal').textContent=this.value+'ms'">
+      <span class="setting-val" id="fadeInVal">80ms</span>
+    </div>
+
+    <div class="setting-row">
+      <span class="setting-label">Fade Out</span>
+      <input type="range" id="fadeOutMs" min="0" max="2000" step="10" value="120"
+             oninput="document.getElementById('fadeOutVal').textContent=this.value+'ms'">
+      <span class="setting-val" id="fadeOutVal">120ms</span>
+    </div>
+  </div>
+  <button class="btn btn-primary" onclick="saveSettings()">Save Settings</button>
+</div>
+
+<!-- ── WIFI TAB ───────────────────────────────────────────────────────────── -->
+<div id="tab-wifi" class="tab">
+  <div class="card">
+    <div class="card-title">Connection Status</div>
+    <div id="statusBlock"><div class="empty">Loading…</div></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Saved Networks</div>
+    <div id="wifiList"><div class="empty">Loading…</div></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Add Network</div>
+    <input type="text" id="newSsid" placeholder="Network name (SSID)">
+    <input type="password" id="newPass" placeholder="Password (blank = open network)">
+    <button class="btn btn-primary" onclick="addWifi()">Add &amp; Connect</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

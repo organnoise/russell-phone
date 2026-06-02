@@ -1,15 +1,15 @@
 #pragma once
 
 // ── I2S (MAX98357A) ───────────────────────────────────────────────────────────
-#define PIN_I2S_BCLK    27
-#define PIN_I2S_WS      26
-#define PIN_I2S_DOUT    25
+#define PIN_I2S_BCLK    26
+#define PIN_I2S_WS      25
+#define PIN_I2S_DOUT    27
 
 // ── SPI / SD card ─────────────────────────────────────────────────────────────
-#define PIN_SD_CS        5
-#define PIN_SD_SCK      18
-#define PIN_SD_MOSI     23
-#define PIN_SD_MISO     19
+#define PIN_SD_CS       21
+#define PIN_SD_SCK      19
+#define PIN_SD_MOSI     18
+#define PIN_SD_MISO      5
 
 // ── Buttons (5 dial buttons — INPUT_PULLUP, other leg to GND) ─────────────────
 #define NUM_BUTTONS      5
@@ -25,6 +25,7 @@ static const int BUTTON_PINS[NUM_BUTTONS] = {12, 13, 14, 32, 33};
 #define HOSTNAME        "themillphone"
 #define AP_SSID         "The Mill Phone"
 #define AP_PASS         "telephone"     // set "" for open network
+#define AP_IP           "192.168.4.1"   // static IP for the ESP32's own AP network
 #define WIFI_TIMEOUT_MS  10000UL
 #define WEBDAV_PORT      8080
 

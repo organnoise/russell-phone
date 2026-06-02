@@ -21,11 +21,28 @@ void startWifiConnect() {
 void wifiSetup() {
   WiFi.mode(WIFI_AP_STA);
   WiFi.setHostname(HOSTNAME);
+
+  // Lock the AP to a fixed IP
+  IPAddress ip, gateway, subnet;
+  ip.fromString(AP_IP);
+  gateway.fromString(AP_IP);
+  subnet.fromString("255.255.255.0");
+  WiFi.softAPConfig(ip, gateway, subnet);
   WiFi.softAP(AP_SSID, AP_PASS);
+
   MDNS.begin(HOSTNAME);
   MDNS.addService("http", "tcp", 80);
   MDNS.addService("dav",  "tcp", WEBDAV_PORT);
-  Serial.printf("AP: %s  —  http://%s.local\n", AP_SSID, HOSTNAME);
+
+  Serial.println("\n┌─────────────────────────────────────┐");
+  Serial.println(  "│         The Mill Phone              │");
+  Serial.println(  "├─────────────────────────────────────┤");
+  Serial.printf(   "│  AP Network : %-22s│\n", AP_SSID);
+  Serial.printf(   "│  Password   : %-22s│\n", AP_PASS);
+  Serial.printf(   "│  IP Address : http://%-15s│\n", AP_IP);
+  Serial.printf(   "│  Hostname   : http://%s.local  │\n", HOSTNAME);
+  Serial.println(  "└─────────────────────────────────────┘");
+
   if (!savedNetworks.empty()) startWifiConnect();
 }
 

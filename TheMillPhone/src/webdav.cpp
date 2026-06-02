@@ -8,6 +8,18 @@ static WiFiServer davServer(WEBDAV_PORT);
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+// Returns true for macOS metadata files that should be silently swallowed
+static bool isMacJunk(const String& path) {
+  String name = path;
+  int sl = name.lastIndexOf('/');
+  if (sl >= 0) name = name.substring(sl + 1);
+  return name.startsWith("._") ||
+         name == ".DS_Store"   ||
+         name == ".Trashes"    ||
+         name == ".Spotlight-V100" ||
+         name == ".fseventsd";
+}
+
 static String urlDecode(const String& s) {
   String out;
   for (int i = 0; i < (int)s.length(); i++) {
@@ -61,6 +73,9 @@ static void handleDavClient(WiFiClient& client) {
   String method = reqLine.substring(0, s1);
   String path   = urlDecode(reqLine.substring(s1 + 1, s2));
   if (path.isEmpty()) path = "/";
+  // Strip trailing slashes — SD.open() rejects them (root "/" is the exception)
+  while (path.length() > 1 && path.endsWith("/"))
+    path = path.substring(0, path.length() - 1);
 
   String depth = "0", destination = "";
   size_t contentLen = 0;
@@ -78,21 +93,37 @@ static void handleDavClient(WiFiClient& client) {
     else if (ll.startsWith("content-length:")) { contentLen = line.substring(15).toInt(); }
   }
 
+  // Log every request to serial for debugging
+  Serial.printf("DAV  %-10s %s\n", method.c_str(), path.c_str());
+
+  // Drain request body for methods whose body we don't use.
+  // Skipping this corrupts the TCP stream for the next request.
+  auto drainBody = [&]() {
+    uint8_t buf[128]; size_t rem = contentLen;
+    while (rem > 0 && client.connected()) {
+      int n = client.readBytes(buf, min(rem, (size_t)128));
+      if (n <= 0) break;
+      rem -= n;
+    }
+  };
+
   // OPTIONS
   if (method == "OPTIONS") {
     client.print("HTTP/1.1 200 OK\r\n"
                  "DAV: 1, 2\r\n"
                  "Allow: OPTIONS, GET, HEAD, PUT, DELETE, MOVE, MKCOL, PROPFIND, LOCK, UNLOCK\r\n"
+                 "Connection: close\r\n"
                  "Content-Length: 0\r\n\r\n");
     return;
   }
 
   // PROPFIND
   if (method == "PROPFIND") {
+    drainBody();  // PROPFIND sends an XML body specifying requested properties
     bool isDir = false, exists = false;
     if (path == "/") { isDir = exists = true; }
     else { File f = SD.open(path); if (f) { isDir = f.isDirectory(); exists = true; f.close(); } }
-    if (!exists) { client.print("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"); return; }
+    if (!exists) { client.print("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); return; }
 
     String href = path;
     if (isDir && !href.endsWith("/")) href += "/";
@@ -105,6 +136,7 @@ static void handleDavClient(WiFiClient& client) {
       if (dir) {
         for (File e = dir.openNextFile(); e; e = dir.openNextFile()) {
           String eName = String(e.name());
+          if (isMacJunk(eName)) continue;  // hide macOS metadata from listings
           String eHref = (path.endsWith("/") ? path : path + "/") + eName;
           body += davPropXml(e.isDirectory() ? eHref + "/" : eHref, e.isDirectory(), e.size());
         }
@@ -114,6 +146,7 @@ static void handleDavClient(WiFiClient& client) {
     body += "</D:multistatus>";
     client.print("HTTP/1.1 207 Multi-Status\r\n"
                  "Content-Type: application/xml; charset=utf-8\r\n"
+                 "Connection: close\r\n"
                  "Content-Length: " + String(body.length()) + "\r\n\r\n");
     client.print(body);
     return;
@@ -122,9 +155,9 @@ static void handleDavClient(WiFiClient& client) {
   // GET / HEAD
   if (method == "GET" || method == "HEAD") {
     File f = SD.open(path);
-    if (!f || f.isDirectory()) { if (f) f.close(); client.print("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"); return; }
+    if (!f || f.isDirectory()) { if (f) f.close(); client.print("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); return; }
     client.print("HTTP/1.1 200 OK\r\nContent-Type: " + mimeFor(path) +
-                 "\r\nContent-Length: " + String(f.size()) + "\r\n\r\n");
+                 "\r\nConnection: close\r\nContent-Length: " + String(f.size()) + "\r\n\r\n");
     if (method == "GET") {
       uint8_t buf[512];
       while (f.available()) { int n = f.read(buf, sizeof(buf)); client.write(buf, n); }
@@ -135,6 +168,17 @@ static void handleDavClient(WiFiClient& client) {
 
   // PUT
   if (method == "PUT") {
+    if (isMacJunk(path)) {
+      // Swallow macOS metadata files — drain body, report success, don't write to SD
+      uint8_t buf[512];
+      size_t rem = contentLen;
+      while (rem > 0 && client.connected()) {
+        int n = client.readBytes(buf, min(rem, (size_t)512));
+        rem -= n;
+      }
+      client.print("HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
     if (SD.exists(path)) SD.remove(path);
     File f = SD.open(path, FILE_WRITE);
     if (!f) { client.print("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n"); return; }
@@ -152,6 +196,8 @@ static void handleDavClient(WiFiClient& client) {
 
   // DELETE
   if (method == "DELETE") {
+    // Silently succeed for macOS metadata files
+    if (isMacJunk(path)) { client.print("HTTP/1.1 204 No Content\r\n\r\n"); return; }
     client.print(SD.remove(path) ? "HTTP/1.1 204 No Content\r\n\r\n"
                                  : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
     return;
@@ -180,21 +226,23 @@ static void handleDavClient(WiFiClient& client) {
 
   // LOCK — stub so macOS Finder can write
   if (method == "LOCK") {
+    drainBody();  // LOCK sends lockinfo XML — must consume before responding
     String body = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
       "<D:prop xmlns:D=\"DAV:\"><D:lockdiscovery><D:activelock>"
       "<D:locktype><D:write/></D:locktype><D:lockscope><D:exclusive/></D:lockscope>"
       "<D:depth>0</D:depth><D:timeout>Second-3600</D:timeout>"
-      "<D:locktoken><D:href>urn:uuid:russellphone-lock</D:href></D:locktoken>"
+      "<D:locktoken><D:href>urn:uuid:themillphone-lock</D:href></D:locktoken>"
       "</D:activelock></D:lockdiscovery></D:prop>";
     client.print("HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\n"
-                 "Lock-Token: <urn:uuid:russellphone-lock>\r\n"
+                 "Lock-Token: <urn:uuid:themillphone-lock>\r\n"
+                 "Connection: close\r\n"
                  "Content-Length: " + String(body.length()) + "\r\n\r\n");
     client.print(body);
     return;
   }
 
   // UNLOCK
-  if (method == "UNLOCK") { client.print("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"); return; }
+  if (method == "UNLOCK") { drainBody(); client.print("HTTP/1.1 204 No Content\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); return; }
 
   client.print("HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\n\r\n");
 }
