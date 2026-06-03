@@ -87,8 +87,30 @@ select:focus{outline:none;border-color:#e94560}
 .upload-zone{border:2px dashed #1e3a6e;border-radius:8px;padding:26px 16px;text-align:center;
   color:#778;cursor:pointer;transition:border-color .2s,color .2s;font-size:.88em}
 .upload-zone:hover,.upload-zone.drag{border-color:#e94560;color:#e0e0e0}
-progress{display:none;width:100%;height:4px;margin-top:10px;border-radius:2px;border:none;accent-color:#e94560}
-.upload-status{margin-top:8px;font-size:.8em;color:#666;text-align:center;min-height:1.1em}
+.upload-status{margin-top:6px;font-size:.8em;color:#666;text-align:center;min-height:1.1em}
+
+/* ── Upload queue rows ───────────────────────────────────────────── */
+#queueList{margin-top:10px}
+.queue-row{display:flex;align-items:center;gap:8px;padding:5px 2px;
+  border-bottom:1px solid #12121e;font-size:.82em}
+.queue-row:last-child{border-bottom:none}
+.queue-icon{width:14px;text-align:center;flex-shrink:0;font-size:.9em;color:#444}
+.queue-names{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#666}
+.q-src{color:#888}
+.q-arrow{color:#333}
+.q-dst{color:#555}
+.queue-step{font-size:.78em;color:#444;width:70px;text-align:right;flex-shrink:0}
+.queue-row.active .q-src{color:#cdd6f4}
+.queue-row.active .queue-step{color:#888}
+.queue-row.done .queue-icon{color:#4caf50}
+.queue-row.done .q-dst{color:#4caf50}
+.queue-row.done .queue-step{color:#3a7a3a}
+.queue-row.failed .queue-icon{color:#c62828}
+.queue-row.failed .q-src{color:#c62828;text-decoration:line-through}
+.queue-row.failed .queue-step{color:#c62828}
+.q-spin{display:inline-block;width:10px;height:10px;border:2px solid #333;
+  border-top-color:#e94560;border-radius:50%;animation:spin .7s linear infinite;vertical-align:middle}
+@keyframes spin{to{transform:rotate(360deg)}}
 
 .info-pair{display:flex;justify-content:space-between;padding:5px 0;font-size:.84em;border-bottom:1px solid #12121e}
 .info-pair:last-child{border-bottom:none}

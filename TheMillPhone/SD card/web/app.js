@@ -190,55 +190,90 @@ async function convertToWav(file) {
   return encodeWav(int16, TARGET_RATE);
 }
 
-function uploadWavBuffer(wavBuf, name) {
+function uploadWavBuffer(wavBuf, name, onProgress) {
   return new Promise((resolve, reject) => {
-    const prog   = document.getElementById('prog');
-    const status = document.getElementById('uploadStatus');
-    prog.style.display = 'block';
     const blob = new Blob([wavBuf], {type: 'audio/wav'});
     const fd   = new FormData();
     fd.append('file', blob, name);
-    const xhr = new XMLHttpRequest();
+    const xhr  = new XMLHttpRequest();
     xhr.upload.onprogress = e => {
-      if (!e.lengthComputable) return;
-      prog.value = e.loaded / e.total * 100;
-      status.textContent = `Uploading ${name}… ${fmtSize(e.loaded)} / ${fmtSize(e.total)}`;
+      if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total);
     };
-    xhr.onload  = () => { prog.style.display = 'none'; resolve(xhr.status === 200); };
-    xhr.onerror = () => { prog.style.display = 'none'; reject(); };
+    xhr.onload  = () => resolve(xhr.status === 200);
+    xhr.onerror = () => reject();
     xhr.open('POST', '/api/files/upload');
     xhr.send(fd);
   });
 }
 
+let _queueRunning = false;
+
 async function queueFiles(fileList) {
-  const files  = Array.from(fileList);
+  if (_queueRunning) { toast('Already processing — wait for current batch', 'err'); return; }
+  const files = Array.from(fileList);
   if (!files.length) return;
+  _queueRunning = true;
+
   const qDiv   = document.getElementById('convertQueue');
   const qList  = document.getElementById('queueList');
   const status = document.getElementById('uploadStatus');
-  qDiv.style.display = 'block';
-  let done = 0;
 
-  for (const file of files) {
+  // Build per-file rows up front
+  qDiv.style.display = 'block';
+  status.textContent = '';
+  qList.innerHTML = files.map((f, i) => {
+    const out = sanitizeName(f.name);
+    return `<div class="queue-row" id="qr${i}">
+      <span class="queue-icon" id="qi${i}">&#9675;</span>
+      <span class="queue-names"><span class="q-src">${f.name}</span><span class="q-arrow"> &#8594; </span><span class="q-dst">${out}</span></span>
+      <span class="queue-step" id="qs${i}">waiting</span>
+    </div>`;
+  }).join('');
+
+  let okCount = 0, failCount = 0;
+
+  for (let i = 0; i < files.length; i++) {
+    const file    = files[i];
     const outName = sanitizeName(file.name);
-    qList.textContent  = `Processing ${done + 1}/${files.length}: ${file.name}`;
-    status.textContent = 'Decoding & resampling…';
+    const row  = document.getElementById(`qr${i}`);
+    const icon = document.getElementById(`qi${i}`);
+    const step = document.getElementById(`qs${i}`);
+
+    row.className  = 'queue-row active';
+    icon.innerHTML = '<span class="q-spin"></span>';
+    step.textContent = 'converting';
+    row.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+
     try {
       const wav = await convertToWav(file);
-      status.textContent = 'Uploading…';
-      const ok  = await uploadWavBuffer(wav, outName);
-      if (ok) toast(`✓ ${outName}`, 'ok');
-      else    toast(`Upload failed: ${outName}`, 'err');
-    } catch (e) {
-      toast(`Failed: ${file.name}`, 'err');
+      step.textContent = 'uploading';
+      const ok = await uploadWavBuffer(wav, outName, pct => {
+        step.textContent = `${Math.round(pct * 100)}%`;
+      });
+      if (ok) {
+        row.className    = 'queue-row done';
+        icon.textContent = '✓';
+        step.textContent = fmtSize(wav.byteLength);
+        okCount++;
+      } else {
+        row.className    = 'queue-row failed';
+        icon.textContent = '✗';
+        step.textContent = 'upload failed';
+        failCount++;
+      }
+    } catch {
+      row.className    = 'queue-row failed';
+      icon.textContent = '✗';
+      step.textContent = 'error';
+      failCount++;
     }
-    done++;
   }
 
-  qList.textContent  = `Done — ${done} file${done !== 1 ? 's' : ''} uploaded`;
-  status.textContent = '';
+  const summary = `${okCount} uploaded${failCount ? `, ${failCount} failed` : ''}`;
+  status.textContent = summary;
+  toast(failCount ? `${summary}` : `✓ ${okCount} file${okCount !== 1 ? 's' : ''} uploaded`, failCount ? 'err' : 'ok');
   loadFiles();
+  _queueRunning = false;
 }
 
 const dz = document.getElementById('dropZone');
