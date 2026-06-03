@@ -182,12 +182,65 @@ static void handleDavClient(WiFiClient& client) {
     if (SD.exists(path)) SD.remove(path);
     File f = SD.open(path, FILE_WRITE);
     if (!f) { client.print("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n"); return; }
+
     size_t rem = contentLen;
     uint8_t buf[512];
+    bool converting = false;
+    uint8_t carry[3];
+    int carryLen = 0;
+
+    // Detect 24-bit PCM WAV and convert to 16-bit on the fly.
+    // Assumes standard 44-byte PCM header; non-standard layouts pass through unchanged.
+    bool isWav = path.endsWith(".wav") || path.endsWith(".WAV");
+    if (isWav && rem >= 44) {
+      uint8_t hdr[44];
+      int n = client.readBytes(hdr, 44);
+      rem -= n;
+      if (n == 44 &&
+          memcmp(hdr,     "RIFF", 4) == 0 &&
+          memcmp(hdr + 8, "WAVE", 4) == 0 &&
+          hdr[20] == 1 && hdr[21] == 0 &&    // PCM
+          hdr[34] == 24 && hdr[35] == 0) {   // 24-bit
+        converting = true;
+        uint16_t ch   = hdr[22] | (hdr[23] << 8);
+        uint32_t sr   = hdr[24] | (hdr[25] << 8) | (hdr[26] << 16) | (hdr[27] << 24);
+        uint32_t dSz  = hdr[40] | (hdr[41] << 8) | (hdr[42] << 16) | (hdr[43] << 24);
+        uint32_t nDSz = dSz * 2 / 3;
+        uint32_t nBR  = sr * ch * 2;
+        uint32_t nFS  = nDSz + 36;
+        hdr[4]  = nFS & 0xFF;          hdr[5]  = (nFS >> 8) & 0xFF;
+        hdr[6]  = (nFS >> 16) & 0xFF;  hdr[7]  = (nFS >> 24) & 0xFF;
+        hdr[28] = nBR & 0xFF;          hdr[29] = (nBR >> 8) & 0xFF;
+        hdr[30] = (nBR >> 16) & 0xFF;  hdr[31] = (nBR >> 24) & 0xFF;
+        hdr[32] = (ch * 2) & 0xFF;     hdr[33] = ((ch * 2) >> 8) & 0xFF;
+        hdr[34] = 16;                  hdr[35] = 0;
+        hdr[40] = nDSz & 0xFF;         hdr[41] = (nDSz >> 8) & 0xFF;
+        hdr[42] = (nDSz >> 16) & 0xFF; hdr[43] = (nDSz >> 24) & 0xFF;
+        Serial.printf("DAV PUT: converting 24-bit -> 16-bit: %s\n", path.c_str());
+      }
+      f.write(hdr, n);
+    }
+
     while (rem > 0 && client.connected()) {
       int n = client.readBytes(buf, min(rem, (size_t)512));
-      f.write(buf, n); rem -= n;
+      if (n <= 0) break;
+      rem -= n;
+      if (!converting) {
+        f.write(buf, n);
+      } else {
+        int i = 0;
+        // Complete any partial sample carried from the previous chunk
+        while (carryLen > 0 && i < n) {
+          carry[carryLen++] = buf[i++];
+          if (carryLen == 3) { f.write(carry[1]); f.write(carry[2]); carryLen = 0; }
+        }
+        // Write full 3-byte samples, keeping only the upper 16 bits
+        while (i + 3 <= n) { f.write(buf[i+1]); f.write(buf[i+2]); i += 3; }
+        // Stash remaining bytes for next chunk
+        while (i < n) carry[carryLen++] = buf[i++];
+      }
     }
+
     f.close();
     Serial.printf("DAV PUT: %s\n", path.c_str());
     client.print("HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n");
