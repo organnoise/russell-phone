@@ -37,7 +37,10 @@
 <!-- ── FILES TAB ─────────────────────────────────────────────────────────── -->
 <div id="tab-files" class="tab">
   <div class="card">
-    <div class="card-title">Audio Files  <span style="color:#555;font-style:italic;font-size:.9em">/audio/ on SD card</span></div>
+    <div class="card-title">Audio Files
+      <span style="color:#555;font-style:italic;font-size:.9em">/audio/ on SD card</span>
+      <button class="btn-link" onclick="loadFiles()">&#8635; Refresh</button>
+    </div>
     <div id="fileList"><div class="empty">Loading…</div></div>
   </div>
   <div class="card">
@@ -149,9 +152,12 @@
     <span id="logIcon">&#9658;</span>
     <span id="logLabel">Console</span>
     <span id="logCount"></span>
-    <button id="logClear" onclick="clearLog(event)">Clear</button>
+    <button id="logPause" onclick="pauseLog(event)" title="Pause auto-scroll">&#9646;&#9646;</button>
+    <button id="logClear"  onclick="clearLog(event)">Clear</button>
   </div>
-  <div id="logBody"></div>
+  <div id="logBodyWrap">
+    <div id="logBody"></div>
+  </div>
 </div>
 
 <script src="app.js"></script>

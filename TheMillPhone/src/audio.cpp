@@ -68,6 +68,21 @@ static void startTrackNow(int idx) {
   stopAudioInternal();
   String path = String(AUDIO_PATH) + "/" + buttonFiles[idx];
   src = new AudioFileSourceSD(path.c_str());
+
+  // Read WAV header to log specs and capture byte rate for scrubber
+  uint8_t hdr[44];
+  if (src->read(hdr, 44) == 44 &&
+      memcmp(hdr,     "RIFF", 4) == 0 &&
+      memcmp(hdr + 8, "WAVE", 4) == 0) {
+    uint16_t ch   = hdr[22] | (hdr[23] << 8);
+    uint32_t sr   = hdr[24] | (hdr[25]<<8) | (hdr[26]<<16) | (hdr[27]<<24);
+    uint16_t bits = hdr[34] | (hdr[35] << 8);
+    uint32_t br   = sr * ch * (bits / 8);
+    audioByteRate = br > 0 ? br : 44100;
+    LOG("Track btn%d: %uHz %uch %ubit — %s\n", idx + 1, sr, ch, bits, path.c_str());
+  }
+  src->seek(0, SEEK_SET);
+
   wav = new AudioGeneratorWAV();
   currentGain = 0.0f;
   out->SetGain(0.0f);
@@ -76,7 +91,6 @@ static void startTrackNow(int idx) {
     fadeState    = FADE_IN;
     lastFadeMs   = millis();
     activeButton = idx;
-    LOG("Playing btn %d: %s\n", idx + 1, path.c_str());
   } else {
     LOG("ERROR: failed to open %s\n", path.c_str());
     stopAudioInternal();

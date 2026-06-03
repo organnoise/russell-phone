@@ -79,9 +79,15 @@ select:focus{outline:none;border-color:#e94560}
 .btn:disabled{opacity:.4;cursor:not-allowed}
 .actions{display:flex;gap:8px;margin-top:2px}
 
+.btn-link{background:none;border:none;color:#444;font-size:.78em;cursor:pointer;padding:0 0 0 8px;
+  letter-spacing:.03em}
+.btn-link:hover{color:#aaa}
+
 .file-row{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #12121e}
 .file-row:last-child{border-bottom:none}
-.file-name{flex:1;font-size:.88em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-info{flex:1;overflow:hidden;min-width:0}
+.file-name{display:block;font-size:.88em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-meta{display:block;font-size:.72em;color:#555;margin-top:2px;white-space:nowrap}
 .file-size{color:#555;font-size:.78em;width:52px;text-align:right;flex-shrink:0}
 
 .upload-zone{border:2px dashed #1e3a6e;border-radius:8px;padding:26px 16px;text-align:center;
@@ -132,18 +138,19 @@ input[type="text"],input[type="password"]{background:#0f3460;border:1px solid #1
 /* ── Console log panel ───────────────────────────────────────────── */
 #logPanel{position:fixed;bottom:0;left:0;right:0;background:#0b0b14;
   border-top:1px solid #1a1a2e;z-index:400;font-family:monospace;font-size:11px}
-#logBar{display:flex;align-items:center;gap:8px;padding:4px 14px;cursor:pointer;
+#logBar{display:flex;align-items:center;gap:6px;padding:4px 14px;cursor:pointer;
   color:#333;user-select:none;height:28px}
 #logBar:hover{color:#555}
 #logIcon{font-size:9px;width:10px;flex-shrink:0}
 #logLabel{font-size:10px;text-transform:uppercase;letter-spacing:1px}
-#logCount{font-size:10px;color:#2a2a4a;margin-left:2px}
-#logClear{margin-left:auto;padding:1px 7px;font-size:10px;cursor:pointer;
+#logCount{font-size:10px;color:#2a2a4a;margin-left:2px;flex:1}
+#logPause,#logClear{padding:1px 7px;font-size:10px;cursor:pointer;
   background:#12121e;color:#444;border:1px solid #222;border-radius:3px}
-#logClear:hover{color:#aaa;border-color:#444}
+#logPause:hover,#logClear:hover{color:#aaa;border-color:#444}
+#logPause.active{color:#e94560;border-color:#6a1a2e}
+#logBodyWrap{max-height:0;overflow:hidden;transition:max-height .28s ease}
+#logBodyWrap.open{max-height:134px}
 #logBody{height:130px;overflow-y:auto;padding:4px 14px 6px;
-  white-space:pre-wrap;word-break:break-word;display:none;
-  border-top:1px solid #1a1a2e}
-#logBody.open{display:block}
+  white-space:pre-wrap;word-break:break-word;border-top:1px solid #1a1a2e}
 .log-line{font-size:11px;color:#3a4a5a;padding:1px 0;line-height:1.4}
 .log-line:last-child{color:#7a9ab8}

@@ -118,16 +118,26 @@ async function loadFiles() {
 function renderFiles() {
   const el = document.getElementById('fileList');
   el.innerHTML = sdFiles.length
-    ? sdFiles.map(f => `
-        <div class="file-row">
-          <span class="file-name">${f.name}</span>
+    ? sdFiles.map(f => {
+        const meta = [];
+        if (f.ch   !== undefined) meta.push(f.ch === 1 ? 'mono' : `${f.ch}ch`);
+        if (f.bits !== undefined) meta.push(`${f.bits}-bit`);
+        if (f.sr   !== undefined) meta.push(`${(f.sr / 1000).toFixed(1)}kHz`);
+        if (f.dur  !== undefined) meta.push(fmtDur(f.dur));
+        return `<div class="file-row">
+          <div class="file-info">
+            <span class="file-name">${f.name}</span>
+            ${meta.length ? `<span class="file-meta">${meta.join(' · ')}</span>` : ''}
+          </div>
           <span class="file-size">${fmtSize(f.size)}</span>
           <button class="btn btn-danger" onclick="deleteFile('${f.name}')">Del</button>
-        </div>`).join('')
+        </div>`;
+      }).join('')
     : '<div class="empty">No .wav files in /audio/ yet</div>';
 }
 
 function fmtSize(b) { return b>=1048576 ? (b/1048576).toFixed(1)+'M' : (b/1024).toFixed(0)+'K'; }
+function fmtDur(s)  { const m=Math.floor(s/60),r=s%60; return m>0?`${m}m${r}s`:`${r}s`; }
 
 async function deleteFile(name) {
   if (!confirm('Delete ' + name + '?')) return;
@@ -547,17 +557,29 @@ setInterval(loadStatus, 15000);
 
 // ── Console log panel (SSE) ───────────────────────────────────────────────────
 
-let _logOpen = false, _logLines = 0;
+let _logOpen = false, _logLines = 0, _logPaused = false;
 
 function toggleLog() {
   _logOpen = !_logOpen;
-  document.getElementById('logBody').classList.toggle('open', _logOpen);
+  document.getElementById('logBodyWrap').classList.toggle('open', _logOpen);
   document.getElementById('logIcon').innerHTML = _logOpen ? '&#9660;' : '&#9658;';
   document.body.style.paddingBottom = _logOpen ? '162px' : '';
   if (_logOpen) {
-    const b = document.getElementById('logBody');
-    b.scrollTop = b.scrollHeight;
+    // scroll after the CSS transition finishes (~280ms)
+    setTimeout(() => {
+      const b = document.getElementById('logBody');
+      if (!_logPaused) b.scrollTop = b.scrollHeight;
+    }, 290);
   }
+}
+
+function pauseLog(e) {
+  if (e) { e.preventDefault(); e.stopPropagation(); }
+  _logPaused = !_logPaused;
+  const btn = document.getElementById('logPause');
+  btn.innerHTML  = _logPaused ? '&#9654;' : '&#9646;&#9646;';
+  btn.title      = _logPaused ? 'Resume auto-scroll' : 'Pause auto-scroll';
+  btn.classList.toggle('active', _logPaused);
 }
 
 function clearLog(e) {
@@ -574,7 +596,7 @@ function appendLog(msg) {
   line.className = 'log-line';
   line.textContent = msg.replace(/\n$/, '');
   el.appendChild(line);
-  if (_logOpen) el.scrollTop = el.scrollHeight;
+  if (_logOpen && !_logPaused) el.scrollTop = el.scrollHeight;
   document.getElementById('logCount').textContent = '(' + _logLines + ')';
   while (el.childNodes.length > 500) el.removeChild(el.firstChild);
 }

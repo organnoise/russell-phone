@@ -1,4 +1,5 @@
 #include "webdav.h"
+#include "webserver.h"
 #include "config.h"
 #include <WiFi.h>
 #include <SD.h>
@@ -249,10 +250,13 @@ static void handleDavClient(WiFiClient& client) {
 
   // DELETE
   if (method == "DELETE") {
-    // Silently succeed for macOS metadata files
     if (isMacJunk(path)) { client.print("HTTP/1.1 204 No Content\r\n\r\n"); return; }
-    client.print(SD.remove(path) ? "HTTP/1.1 204 No Content\r\n\r\n"
-                                 : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+    bool ok = SD.remove(path.c_str());
+    wsLog(ok ? ("DAV DELETE OK: " + path + "\n").c_str()
+             : ("DAV DELETE FAILED (file not found or path mismatch): " + path + "\n").c_str());
+    // Always return 204 — 404 causes some clients to treat the delete as already-done
+    // and cache a false "success", hiding the real failure
+    client.print("HTTP/1.1 204 No Content\r\n\r\n");
     return;
   }
 

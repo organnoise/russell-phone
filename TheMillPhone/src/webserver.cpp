@@ -172,7 +172,24 @@ void setupWebServer() {
           String n = String(e.name());
           if (n.endsWith(".wav") || n.endsWith(".WAV")) {
             JsonObject o = arr.add<JsonObject>();
-            o["name"] = n; o["size"] = e.size();
+            o["name"] = n;
+            o["size"] = e.size();
+            // Read WAV header from the already-open file handle
+            uint8_t hdr[44];
+            if (e.read(hdr, 44) == 44 &&
+                memcmp(hdr,     "RIFF", 4) == 0 &&
+                memcmp(hdr + 8, "WAVE", 4) == 0 &&
+                hdr[20] == 1 && hdr[21] == 0) {  // PCM
+              uint16_t ch   = hdr[22] | (hdr[23] << 8);
+              uint32_t sr   = hdr[24] | (hdr[25]<<8) | (hdr[26]<<16) | (hdr[27]<<24);
+              uint16_t bits = hdr[34] | (hdr[35] << 8);
+              uint32_t dSz  = hdr[40] | (hdr[41]<<8) | (hdr[42]<<16) | (hdr[43]<<24);
+              uint32_t br   = sr * ch * (bits / 8);
+              o["ch"]   = ch;
+              o["sr"]   = sr;
+              o["bits"] = bits;
+              if (br > 0) o["dur"] = (uint32_t)((float)dSz / br);
+            }
           }
         }
       }
