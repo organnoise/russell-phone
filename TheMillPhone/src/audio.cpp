@@ -2,11 +2,17 @@
 #include "audio_test.h"
 #include "config.h"
 #include "storage.h"
+#include "webserver.h"
 #include <AudioFileSource.h>
 #include <AudioFileSourceSD.h>
 #include <AudioGeneratorWAV.h>
 #include <AudioOutputI2S.h>
 #include <SD.h>
+
+#define LOG(fmt, ...) do { \
+  char _lb[256]; snprintf(_lb, sizeof(_lb), fmt, ##__VA_ARGS__); \
+  Serial.print(_lb); wsLog(_lb); \
+} while(0)
 
 static AudioGeneratorWAV* wav          = nullptr;
 static AudioFileSource*   src          = nullptr;
@@ -70,9 +76,9 @@ static void startTrackNow(int idx) {
     fadeState    = FADE_IN;
     lastFadeMs   = millis();
     activeButton = idx;
-    Serial.printf("Playing btn %d: %s\n", idx + 1, path.c_str());
+    LOG("Playing btn %d: %s\n", idx + 1, path.c_str());
   } else {
-    Serial.printf("Failed to open: %s\n", path.c_str());
+    LOG("ERROR: failed to open %s\n", path.c_str());
     stopAudioInternal();
   }
 }
@@ -134,24 +140,30 @@ void updateFade() {
     if      (cmd == TEST_TONE)  startGenerator(AudioFileSourceGenerator::TONE, testFreq);
     else if (cmd == TEST_NOISE) startGenerator(AudioFileSourceGenerator::WHITE_NOISE);
     else if (cmd == TEST_FILE)  {
-      Serial.printf("TEST_FILE processing: '%s'\n", testFilePath);
       stopAudioInternal();
       src = new AudioFileSourceSD(testFilePath);
-      wav = new AudioGeneratorWAV();
-      currentGain = 0.0f; out->SetGain(0.0f);
-      // Read byte rate from WAV header (bytes 28-31) before decoder consumes it
-      uint8_t hdr[32];
-      if (src->read(hdr, 32) == 32) {
-        uint32_t br = hdr[28] | ((uint32_t)hdr[29]<<8) | ((uint32_t)hdr[30]<<16) | ((uint32_t)hdr[31]<<24);
-        audioByteRate = (br > 0) ? br : 44100;
-      }
-      src->seek(0, SEEK_SET);
-      if (wav->begin(src, out)) {
-        fadeState = FADE_IN; lastFadeMs = millis(); activeButton = -1;
-        Serial.printf("Test file: %s  byteRate=%u\n", testFilePath, audioByteRate);
+      uint32_t sz = src->getSize();
+      LOG("TEST_FILE: '%s'  size=%u\n", testFilePath, sz);
+      if (sz == 0) {
+        LOG("ERROR: file not found or empty: %s\n", testFilePath);
+        delete src; src = nullptr;
       } else {
-        Serial.printf("Failed to open: %s\n", testFilePath);
-        stopAudioInternal();
+        wav = new AudioGeneratorWAV();
+        currentGain = 0.0f; out->SetGain(0.0f);
+        // Read byte rate from WAV header (bytes 28-31) before decoder consumes it
+        uint8_t hdr[32];
+        if (src->read(hdr, 32) == 32) {
+          uint32_t br = hdr[28] | ((uint32_t)hdr[29]<<8) | ((uint32_t)hdr[30]<<16) | ((uint32_t)hdr[31]<<24);
+          audioByteRate = (br > 0) ? br : 44100;
+        }
+        src->seek(0, SEEK_SET);
+        if (wav->begin(src, out)) {
+          fadeState = FADE_IN; lastFadeMs = millis(); activeButton = -1;
+          LOG("Test file playing  byteRate=%u\n", audioByteRate);
+        } else {
+          LOG("ERROR: WAV decode failed: %s\n", testFilePath);
+          stopAudioInternal();
+        }
       }
     }
     else stopAndFadeOut();
@@ -235,8 +247,8 @@ static void startGenerator(AudioFileSourceGenerator::Mode mode, int freq) {
   if (wav->begin(src, out)) {
     fadeState    = FADE_IN;
     lastFadeMs   = millis();
-    activeButton = -1;  // test mode — no button active
-    Serial.printf("Test: %s %dHz\n",
+    activeButton = -1;
+    LOG("Test tone: %s %dHz\n",
       mode == AudioFileSourceGenerator::TONE ? "tone" : "noise", freq);
   } else {
     stopAudioInternal();
@@ -260,10 +272,8 @@ AudioProgress audioGetProgress() {
 
 void setTargetGain(float g) {
   settings.masterGain = g;
-  Serial.printf("setTargetGain(%.2f)  fadeState=%d  effective=%.2f\n",
-    g, (int)fadeState, effectiveGain());
-  if (out && (fadeState == PLAYING || fadeState == FADE_IN))
+  if (out && (fadeState == PLAYING || fadeState == FADE_IN)) {
     out->SetGain(effectiveGain());
-  else
-    Serial.println("  -> gain NOT applied (not playing)");
+    LOG("Gain set to %.2f (effective %.2f)\n", g, effectiveGain());
+  }
 }

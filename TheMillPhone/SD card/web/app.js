@@ -135,31 +135,115 @@ async function deleteFile(name) {
   loadFiles();
 }
 
-function startUpload(file) {
-  if (!file) return;
-  if (!file.name.match(/\.wav$/i)) { toast('Only .wav files', 'err'); return; }
-  const prog = document.getElementById('prog'), status = document.getElementById('uploadStatus');
-  prog.style.display = 'block'; prog.value = 0; status.textContent = 'Preparing…';
-  const xhr = new XMLHttpRequest();
-  xhr.upload.onprogress = e => {
-    if (!e.lengthComputable) return;
-    prog.value = e.loaded / e.total * 100;
-    status.textContent = `Uploading… ${fmtSize(e.loaded)} / ${fmtSize(e.total)}`;
-  };
-  xhr.onload = () => {
-    prog.style.display = 'none'; status.textContent = '';
-    if (xhr.status === 200) { toast('Upload complete: ' + file.name, 'ok'); loadFiles(); }
-    else toast('Upload failed', 'err');
-  };
-  xhr.onerror = () => { prog.style.display = 'none'; toast('Upload error', 'err'); };
-  const fd = new FormData(); fd.append('file', file, file.name);
-  xhr.open('POST', '/api/files/upload'); xhr.send(fd);
+// ── Audio conversion + upload ──────────────────────────────────────────────────
+
+const TARGET_RATE = 22050;
+
+function sanitizeName(name) {
+  return name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_\-]/g, '_') + '.wav';
+}
+
+function writeStr(view, offset, str) {
+  for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+}
+
+function encodeWav(samples, rate) {
+  const buf = new ArrayBuffer(44 + samples.byteLength);
+  const v   = new DataView(buf);
+  writeStr(v, 0,  'RIFF');
+  v.setUint32( 4, 36 + samples.byteLength, true);
+  writeStr(v, 8,  'WAVE');
+  writeStr(v, 12, 'fmt ');
+  v.setUint32(16, 16,     true);   // PCM
+  v.setUint16(20,  1,     true);   // format = PCM
+  v.setUint16(22,  1,     true);   // mono
+  v.setUint32(24, rate,   true);
+  v.setUint32(28, rate * 2, true); // byte rate (mono 16-bit)
+  v.setUint16(32,  2,     true);   // block align
+  v.setUint16(34, 16,     true);   // bits per sample
+  writeStr(v, 36, 'data');
+  v.setUint32(40, samples.byteLength, true);
+  new Uint8Array(buf).set(new Uint8Array(samples.buffer), 44);
+  return buf;
+}
+
+async function convertToWav(file) {
+  const arrayBuf = await file.arrayBuffer();
+  const ctx      = new AudioContext();
+  const decoded  = await ctx.decodeAudioData(arrayBuf);
+  await ctx.close();
+
+  const frames   = Math.ceil(decoded.duration * TARGET_RATE);
+  const offline  = new OfflineAudioContext(1, frames, TARGET_RATE);
+  const src      = offline.createBufferSource();
+  src.buffer     = decoded;
+  src.connect(offline.destination);  // browser auto-downmixes stereo→mono
+  src.start(0);
+  const rendered = await offline.startRendering();
+
+  const float32  = rendered.getChannelData(0);
+  const int16    = new Int16Array(float32.length);
+  for (let i = 0; i < float32.length; i++)
+    int16[i] = Math.max(-32768, Math.min(32767, Math.round(float32[i] * 32767)));
+
+  return encodeWav(int16, TARGET_RATE);
+}
+
+function uploadWavBuffer(wavBuf, name) {
+  return new Promise((resolve, reject) => {
+    const prog   = document.getElementById('prog');
+    const status = document.getElementById('uploadStatus');
+    prog.style.display = 'block';
+    const blob = new Blob([wavBuf], {type: 'audio/wav'});
+    const fd   = new FormData();
+    fd.append('file', blob, name);
+    const xhr = new XMLHttpRequest();
+    xhr.upload.onprogress = e => {
+      if (!e.lengthComputable) return;
+      prog.value = e.loaded / e.total * 100;
+      status.textContent = `Uploading ${name}… ${fmtSize(e.loaded)} / ${fmtSize(e.total)}`;
+    };
+    xhr.onload  = () => { prog.style.display = 'none'; resolve(xhr.status === 200); };
+    xhr.onerror = () => { prog.style.display = 'none'; reject(); };
+    xhr.open('POST', '/api/files/upload');
+    xhr.send(fd);
+  });
+}
+
+async function queueFiles(fileList) {
+  const files  = Array.from(fileList);
+  if (!files.length) return;
+  const qDiv   = document.getElementById('convertQueue');
+  const qList  = document.getElementById('queueList');
+  const status = document.getElementById('uploadStatus');
+  qDiv.style.display = 'block';
+  let done = 0;
+
+  for (const file of files) {
+    const outName = sanitizeName(file.name);
+    qList.textContent  = `Processing ${done + 1}/${files.length}: ${file.name}`;
+    status.textContent = 'Decoding & resampling…';
+    try {
+      const wav = await convertToWav(file);
+      status.textContent = 'Uploading…';
+      const ok  = await uploadWavBuffer(wav, outName);
+      if (ok) toast(`✓ ${outName}`, 'ok');
+      else    toast(`Upload failed: ${outName}`, 'err');
+    } catch (e) {
+      toast(`Failed: ${file.name}`, 'err');
+    }
+    done++;
+  }
+
+  qList.textContent  = `Done — ${done} file${done !== 1 ? 's' : ''} uploaded`;
+  status.textContent = '';
+  loadFiles();
 }
 
 const dz = document.getElementById('dropZone');
 dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
 ['dragleave','dragend'].forEach(ev => dz.addEventListener(ev, () => dz.classList.remove('drag')));
-dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('drag'); startUpload(e.dataTransfer.files[0]); });
+dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('drag'); queueFiles(e.dataTransfer.files); });
 
 // ── Settings tab ──────────────────────────────────────────────────────────────
 
@@ -424,3 +508,43 @@ async function loadAll() {
 
 loadAll();
 setInterval(loadStatus, 15000);
+
+// ── Console log panel (SSE) ───────────────────────────────────────────────────
+
+let _logOpen = false, _logLines = 0;
+
+function toggleLog() {
+  _logOpen = !_logOpen;
+  document.getElementById('logBody').classList.toggle('open', _logOpen);
+  document.getElementById('logIcon').innerHTML = _logOpen ? '&#9660;' : '&#9658;';
+  document.body.style.paddingBottom = _logOpen ? '162px' : '';
+  if (_logOpen) {
+    const b = document.getElementById('logBody');
+    b.scrollTop = b.scrollHeight;
+  }
+}
+
+function clearLog(e) {
+  if (e) { e.preventDefault(); e.stopPropagation(); }
+  document.getElementById('logBody').innerHTML = '';
+  _logLines = 0;
+  document.getElementById('logCount').textContent = '';
+}
+
+function appendLog(msg) {
+  _logLines++;
+  const el = document.getElementById('logBody');
+  const line = document.createElement('div');
+  line.className = 'log-line';
+  line.textContent = msg.replace(/\n$/, '');
+  el.appendChild(line);
+  if (_logOpen) el.scrollTop = el.scrollHeight;
+  document.getElementById('logCount').textContent = '(' + _logLines + ')';
+  while (el.childNodes.length > 500) el.removeChild(el.firstChild);
+}
+
+(function connectLogStream() {
+  const es = new EventSource('/events');
+  es.addEventListener('log', e => appendLog(e.data));
+  es.onerror = () => setTimeout(connectLogStream, 3000);
+})();

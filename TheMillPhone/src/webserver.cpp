@@ -9,10 +9,16 @@
 #include <WiFi.h>
 #include <SD.h>
 
-static AsyncWebServer server(80);
-static File           uploadFile;
+static AsyncWebServer  server(80);
+static AsyncEventSource events("/events");
+static File            uploadFile;
+
+void wsLog(const char* msg) {
+  events.send(msg, "log", millis());
+}
 
 void setupWebServer() {
+  server.addHandler(&events);
   // ── State: active/selected button, handset ──────────────────────────────
   server.on("/api/state", HTTP_GET, [](AsyncWebServerRequest* req) {
     JsonDocument doc;

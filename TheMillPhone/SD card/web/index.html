@@ -41,13 +41,18 @@
     <div id="fileList"><div class="empty">Loading…</div></div>
   </div>
   <div class="card">
-    <div class="card-title">Upload .wav File</div>
+    <div class="card-title">Upload Audio</div>
     <div class="upload-zone" id="dropZone" onclick="document.getElementById('filePicker').click()">
-      Tap to choose a .wav file — or drag &amp; drop
-      <input type="file" id="filePicker" accept=".wav,.WAV" hidden onchange="startUpload(this.files[0])">
+      Drop audio files here — or tap to browse<br>
+      <span style="font-size:.8em;color:#666">WAV · AIFF · MP3 · FLAC · M4A — converted to 22kHz mono 16-bit on upload</span>
+      <input type="file" id="filePicker" accept="audio/*" multiple hidden
+             onchange="queueFiles(this.files)">
     </div>
-    <progress id="prog" max="100"></progress>
-    <div class="upload-status" id="uploadStatus"></div>
+    <div id="convertQueue" style="display:none">
+      <div id="queueList" style="margin:8px 0;font-size:.85em;color:#aaa"></div>
+      <progress id="prog" max="100" style="display:none"></progress>
+      <div class="upload-status" id="uploadStatus"></div>
+    </div>
   </div>
 </div>
 
@@ -138,6 +143,17 @@
 </div>
 
 <div class="toast" id="toast"></div>
+
+<!-- ── CONSOLE PANEL ──────────────────────────────────────────────────────── -->
+<div id="logPanel">
+  <div id="logBar" onclick="toggleLog()">
+    <span id="logIcon">&#9658;</span>
+    <span id="logLabel">Console</span>
+    <span id="logCount"></span>
+    <button id="logClear" onclick="clearLog(event)">Clear</button>
+  </div>
+  <div id="logBody"></div>
+</div>
 
 <script src="app.js"></script>
 </body>
