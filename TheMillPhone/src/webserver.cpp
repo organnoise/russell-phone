@@ -135,20 +135,38 @@ void setupWebServer() {
     }
   );
 
-  // ── Test file playback ───────────────────────────────────────────────────
-  server.on("/api/test/file", HTTP_POST, [](AsyncWebServerRequest* req) {
-    bool hasName = req->hasParam("name");
-    Serial.printf("/api/test/file hit  hasName=%d  name=%s\n",
-      hasName, hasName ? req->getParam("name")->value().c_str() : "");
-    if (hasName) playTestFile(req->getParam("name")->value().c_str());
+  // ── Test file playback — GET avoids body-parsing stall on bodyless POST ────
+  server.on("/api/test/file", HTTP_GET, [](AsyncWebServerRequest* req) {
+    if (req->hasParam("name")) {
+      String name = req->getParam("name")->value();
+      LOG("/api/test/file  name='%s'\n", name.c_str());
+      playTestFile(name.c_str());
+    } else {
+      LOG("/api/test/file called with no 'name' param\n");
+    }
     req->send(200, "application/json", "{\"ok\":true}");
   });
 
-  server.on("/api/test/seek", HTTP_POST, [](AsyncWebServerRequest* req) {
+  server.on("/api/test/seek", HTTP_GET, [](AsyncWebServerRequest* req) {
     if (req->hasParam("pos"))
       audioSeek((uint32_t)req->getParam("pos")->value().toInt());
     req->send(200, "application/json", "{\"ok\":true}");
   });
+
+  // ── Web console command input ────────────────────────────────────────────
+  server.on("/api/cmd", HTTP_POST,
+    [](AsyncWebServerRequest* req) { req->send(200, "application/json", "{\"ok\":true}"); },
+    nullptr,
+    [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t total) {
+      if (index == 0 && len == total) {
+        JsonDocument doc;
+        if (deserializeJson(doc, data, len) == DeserializationError::Ok) {
+          String cmd = doc["cmd"] | "";
+          if (cmd.length() > 0) processCmd(cmd);
+        }
+      }
+    }
+  );
 
   server.on("/api/test/status", HTTP_GET, [](AsyncWebServerRequest* req) {
     AudioProgress p = audioGetProgress();
@@ -170,6 +188,8 @@ void setupWebServer() {
       for (File e = dir.openNextFile(); e; e = dir.openNextFile()) {
         if (!e.isDirectory()) {
           String n = String(e.name());
+          // Strip any leading path prefix — SD lib behaviour varies between versions
+          int sl = n.lastIndexOf('/'); if (sl >= 0) n = n.substring(sl + 1);
           if (n.endsWith(".wav") || n.endsWith(".WAV")) {
             JsonObject o = arr.add<JsonObject>();
             o["name"] = n;

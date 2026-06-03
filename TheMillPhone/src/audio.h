@@ -21,3 +21,6 @@ AudioProgress audioGetProgress();
 int  getActiveButton();
 int  getSelectedButton();
 bool isAudioActive();
+
+// Unified command handler — callable from serial (loop) and web console (/api/cmd)
+void processCmd(const String& cmd);

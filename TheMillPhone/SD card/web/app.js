@@ -383,7 +383,8 @@ async function playTestFileBtn() {
   if (!sel || !sel.value) { toast('Select a file first', 'err'); return; }
   const btn = document.getElementById('test-file-play');
   if (btn) { btn.classList.remove('btn-secondary'); btn.classList.add('btn-primary'); }
-  await fetch(`/api/test/file?name=${encodeURIComponent(sel.value)}`, { method: 'POST' });
+  // GET avoids bodyless-POST stall in AsyncWebServer
+  await fetch(`/api/test/file?name=${encodeURIComponent(sel.value)}`);
   currentFileSize = 0;
   startProgressPolling();
 }
@@ -422,7 +423,7 @@ function onScrub(el) {
   onScrub._t = setTimeout(() => {
     if (currentFileSize > 0) {
       const targetPos = Math.round((el.value / 1000) * currentFileSize);
-      fetch(`/api/test/seek?pos=${targetPos}`, { method: 'POST' });
+      fetch(`/api/test/seek?pos=${targetPos}`);
     }
     isScrubbing = false;
   }, 150);
@@ -563,7 +564,7 @@ function toggleLog() {
   _logOpen = !_logOpen;
   document.getElementById('logBodyWrap').classList.toggle('open', _logOpen);
   document.getElementById('logIcon').innerHTML = _logOpen ? '&#9660;' : '&#9658;';
-  document.body.style.paddingBottom = _logOpen ? '162px' : '';
+  document.body.style.paddingBottom = _logOpen ? '200px' : '';
   if (_logOpen) {
     // scroll after the CSS transition finishes (~280ms)
     setTimeout(() => {
@@ -606,3 +607,23 @@ function appendLog(msg) {
   es.addEventListener('log', e => appendLog(e.data));
   es.onerror = () => setTimeout(connectLogStream, 3000);
 })();
+
+async function sendCmd() {
+  const input = document.getElementById('logInput');
+  const cmd   = input.value.trim();
+  if (!cmd) return;
+  appendLog('> ' + cmd);
+  input.value = '';
+  try {
+    await fetch('/api/cmd', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({cmd})
+    });
+  } catch { appendLog('Error: could not reach device'); }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const inp = document.getElementById('logInput');
+  if (inp) inp.addEventListener('keydown', e => { if (e.key === 'Enter') sendCmd(); });
+});

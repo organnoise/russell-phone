@@ -291,3 +291,119 @@ void setTargetGain(float g) {
     LOG("Gain set to %.2f (effective %.2f)\n", g, effectiveGain());
   }
 }
+
+// ─── Unified command handler ──────────────────────────────────────────────────
+// Safe to call from Core 1 (serial/loop) or Core 0 (webserver).
+// SD access in "ls" is guarded only by FatFs's internal mutex — acceptable for
+// a single-user installation but would need a proper lock in production.
+
+void processCmd(const String& raw) {
+  String cmd = raw; cmd.trim();
+  String lc  = cmd;  lc.toLowerCase();
+
+  // ── help ──────────────────────────────────────────────────────────────────
+  if (lc == "help" || lc == "?") {
+    LOG("── Commands ─────────────────────────────\n"
+        "  ls              list audio files\n"
+        "  play <file>     play file from /audio/\n"
+        "  stop            stop playback\n"
+        "  status          show current state\n"
+        "  gain <0-4>      set master gain\n"
+        "  tone [Hz]       test tone (default 1kHz)\n"
+        "  noise           white noise\n"
+        "─────────────────────────────────────────\n");
+    return;
+  }
+
+  // ── ls ────────────────────────────────────────────────────────────────────
+  if (lc == "ls" || lc == "files") {
+    LOG("── /audio/ ──────────────────────────────\n");
+    File dir = SD.open(AUDIO_PATH);
+    int cnt = 0;
+    if (dir) {
+      for (File e = dir.openNextFile(); e; e = dir.openNextFile()) {
+        if (e.isDirectory()) continue;
+        String n = String(e.name());
+        int sl = n.lastIndexOf('/'); if (sl >= 0) n = n.substring(sl + 1);
+        if (!n.endsWith(".wav") && !n.endsWith(".WAV")) continue;
+        char info[80] = "";
+        uint8_t hdr[44];
+        if (e.read(hdr, 44) == 44 && memcmp(hdr,"RIFF",4)==0) {
+          uint16_t ch   = hdr[22]|(hdr[23]<<8);
+          uint32_t sr   = hdr[24]|(hdr[25]<<8)|(hdr[26]<<16)|(hdr[27]<<24);
+          uint16_t bits = hdr[34]|(hdr[35]<<8);
+          uint32_t dSz  = hdr[40]|(hdr[41]<<8)|(hdr[42]<<16)|(hdr[43]<<24);
+          uint32_t br   = sr * ch * (bits/8);
+          uint32_t dur  = br > 0 ? dSz / br : 0;
+          snprintf(info, sizeof(info), "  [%uHz %uch %ubit %lus]",
+                   sr, ch, bits, (unsigned long)dur);
+        }
+        LOG("  %s%s\n", n.c_str(), info);
+        cnt++;
+      }
+      dir.close();
+    }
+    if (!cnt) LOG("  (no .wav files)\n");
+    LOG("─────────────────────────────────────────\n"
+        "  play <filename>  to play\n");
+    return;
+  }
+
+  // ── play ──────────────────────────────────────────────────────────────────
+  if (lc.startsWith("play ")) {
+    String name = cmd.substring(5); name.trim();
+    if (name.isEmpty()) { LOG("Usage: play <filename>\n"); return; }
+    LOG("Requesting: play %s\n", name.c_str());
+    playTestFile(name.c_str());
+    return;
+  }
+
+  // ── stop ──────────────────────────────────────────────────────────────────
+  if (lc == "stop" || lc == "st") {
+    stopTest();
+    LOG("Stop requested\n");
+    return;
+  }
+
+  // ── status ────────────────────────────────────────────────────────────────
+  if (lc == "status") {
+    AudioProgress p = audioGetProgress();
+    if (p.playing && p.byteRate > 0) {
+      float pos = (float)(p.pos > 44 ? p.pos - 44 : 0) / p.byteRate;
+      float dur = (float)(p.size > 44 ? p.size - 44 : 0) / p.byteRate;
+      LOG("Playing: %.1f / %.1f sec  byteRate=%u\n", pos, dur, p.byteRate);
+    } else {
+      LOG("Not playing\n");
+    }
+    return;
+  }
+
+  // ── gain ──────────────────────────────────────────────────────────────────
+  if (lc.startsWith("gain ") || lc.startsWith("g ")) {
+    int sp = cmd.indexOf(' ');
+    float g = cmd.substring(sp + 1).toFloat();
+    setTargetGain(g);
+    LOG("Gain → %.2f\n", g);
+    return;
+  }
+
+  // ── tone ──────────────────────────────────────────────────────────────────
+  if (lc.startsWith("tone")) {
+    int freq = 1000;
+    String rest = cmd.substring(4); rest.trim();
+    if (rest.length() > 0) freq = rest.toInt();
+    if (freq <= 0) freq = 1000;
+    playTestTone(freq);
+    LOG("Test tone %dHz\n", freq);
+    return;
+  }
+
+  // ── noise ─────────────────────────────────────────────────────────────────
+  if (lc == "noise" || lc == "no") {
+    playTestNoise();
+    LOG("White noise\n");
+    return;
+  }
+
+  LOG("Unknown: '%s'  (type 'help')\n", cmd.c_str());
+}

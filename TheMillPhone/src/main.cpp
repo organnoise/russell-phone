@@ -40,28 +40,8 @@ void loop() {
   updateFade();
   checkWifi();
 
-  // Serial commands for testing: "g2.5" sets gain, "tn" plays tone, "no" plays noise, "st" stops
   if (Serial.available()) {
     String cmd = Serial.readStringUntil('\n');
-    cmd.trim();
-    if (cmd.startsWith("g")) {
-      float g = cmd.substring(1).toFloat();
-      setTargetGain(g);
-      Serial.printf("gain -> %.2f\n", g);
-    } else if (cmd == "tn") {
-      playTestTone(1000);
-      Serial.println("test tone 1kHz");
-    } else if (cmd == "no") {
-      playTestNoise();
-      Serial.println("test noise");
-    } else if (cmd == "st") {
-      stopTest();
-      Serial.println("stop");
-    } else if (cmd.startsWith("pf ")) {
-      String name = cmd.substring(3);
-      name.trim();
-      playTestFile(name.c_str());
-      Serial.printf("play file: %s\n", name.c_str());
-    }
+    processCmd(cmd);
   }
 }
