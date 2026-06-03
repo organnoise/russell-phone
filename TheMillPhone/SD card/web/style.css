@@ -26,6 +26,7 @@ nav button.active{color:#fff;border-bottom-color:#e94560}
 
 .btn-block{border-bottom:1px solid #12121e}
 .btn-block:last-child{border-bottom:none}
+.missing-warn{font-size:.75em;color:#c07820;padding:3px 4px 4px 27px;background:rgba(180,100,0,.08)}
 
 .play-dot{width:9px;height:9px;border-radius:50%;flex-shrink:0;
           background:#2a2a3e;border:1.5px solid #444;transition:background .3s,border-color .3s}

@@ -8,7 +8,7 @@ function goTab(el, name) {
   document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
   document.getElementById('tab-' + name).classList.add('active');
   el.classList.add('active');
-  if (name === 'files')    loadFiles();
+  if (name === 'files' || name === 'settings') loadFiles();
   if (name === 'wifi')     loadStatus();
 }
 
@@ -32,9 +32,9 @@ function renderButtons() {
     const gain = b.gain  != null ? b.gain  : 1.0;
     const loop = b.loop  != null ? b.loop  : true;
     const gainPct = Math.round(gain * 100);
+    const missing = cur && !sdFiles.find(f => f.name === cur);
     const opts = ['<option value="">— none —</option>',
-      ...sdFiles.map(f => `<option value="${f.name}"${f.name===cur?' selected':''}>${f.name}</option>`),
-      ...(cur && !sdFiles.find(f=>f.name===cur) ? [`<option value="${cur}" selected>${cur} ⚠</option>`] : [])
+      ...sdFiles.map(f => `<option value="${f.name}"${f.name===cur?' selected':''}>${f.name}</option>`)
     ].join('');
     return `<div class="btn-block" id="bblock${i}">
       <div class="btn-row" id="brow${i}">
@@ -43,6 +43,7 @@ function renderButtons() {
         <select id="bs${i}">${opts}</select>
         <button class="chevron" id="chev${i}" onclick="toggleExtras(${i})" title="Volume &amp; loop">▼</button>
       </div>
+      ${missing ? `<div class="missing-warn">&#9888; "${cur}" not on SD card — select a replacement and Save</div>` : ''}
       <div class="btn-extras" id="bex${i}">
         <span class="vol-label">Vol</span>
         <input type="range" class="vol-slider" id="bvol${i}" min="0" max="200" step="5" value="${gainPct}"
