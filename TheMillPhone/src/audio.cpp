@@ -9,11 +9,6 @@
 #include <AudioOutputI2S.h>
 #include <SD.h>
 
-#define LOG(fmt, ...) do { \
-  char _lb[256]; snprintf(_lb, sizeof(_lb), fmt, ##__VA_ARGS__); \
-  Serial.print(_lb); wsLog(_lb); \
-} while(0)
-
 static AudioGeneratorWAV* wav          = nullptr;
 static AudioFileSource*   src          = nullptr;
 static AudioOutputI2S*    out          = nullptr;
