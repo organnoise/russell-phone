@@ -3,15 +3,46 @@
 #include "config.h"
 #include "storage.h"
 #include "webserver.h"
+#include <driver/i2s.h>
 #include <AudioFileSource.h>
 #include <AudioFileSourceSD.h>
+#include <AudioFileSourceBuffer.h>
 #include <AudioGeneratorWAV.h>
 #include <AudioOutputI2S.h>
 #include <SD.h>
 
-static AudioGeneratorWAV* wav          = nullptr;
-static AudioFileSource*   src          = nullptr;
-static AudioOutputI2S*    out          = nullptr;
+// ─── Soft-limiting I2S output ─────────────────────────────────────────────────
+// Wraps AudioOutputI2S to apply a soft-knee limiter above ~73% full scale.
+// 32 DMA buffers × 512 samples = ~744ms headroom at 22kHz.
+class AudioOutputLimited : public AudioOutputI2S {
+public:
+  AudioOutputLimited() : AudioOutputI2S(0, 0, 32, 0) {}
+
+  bool begin() override {
+    bool r = AudioOutputI2S::begin();
+    if (r) i2s_zero_dma_buffer((i2s_port_t)0);
+    return r;
+  }
+
+  bool ConsumeSample(int16_t sample[2]) override {
+    int16_t lim[2] = { knee(sample[0]), knee(sample[1]) };
+    return AudioOutputI2S::ConsumeSample(lim);
+  }
+
+private:
+  static int16_t knee(int16_t s) {
+    int32_t x = s;
+    const int32_t K = 24000;
+    if (x >  K) x =  K + ((x - K) >> 2);
+    if (x < -K) x = -K + ((x + K) >> 2);
+    return (int16_t)(x > 32767 ? 32767 : x < -32767 ? -32767 : x);
+  }
+};
+
+static AudioOutputI2S*    out   = nullptr;
+static AudioGeneratorWAV* wav   = nullptr;
+static AudioFileSource*   src   = nullptr;   // AudioFileSourceBuffer wrapping sdSrc
+static AudioFileSourceSD* sdSrc = nullptr;   // raw SD source — deleted separately
 static FadeState          fadeState    = IDLE;
 static float              currentGain  = 0.0f;
 static int                pendingButton  = -1;
@@ -21,52 +52,51 @@ static int                activeButton   = -1;
 static int                selectedButton = 0;
 static unsigned long      lastFadeMs     = 0;
 
-// Cross-core safe test request — written by webserver (Core 0), read by loop (Core 1)
 enum TestCmd { TEST_NONE = 0, TEST_TONE, TEST_NOISE, TEST_STOP, TEST_FILE };
-static volatile TestCmd testCmd      = TEST_NONE;
-static volatile int     testFreq     = 1000;
-static volatile bool    pendingSeek  = false;
-static volatile uint32_t seekPos     = 0;
-static char             testFilePath[128] = "";
-static uint32_t         audioByteRate    = 44100;
+static volatile TestCmd  testCmd      = TEST_NONE;
+static volatile int      testFreq     = 1000;
+static volatile bool     pendingSeek  = false;
+static volatile uint32_t seekPos      = 0;
+static char              testFilePath[128] = "";
+static uint32_t          audioByteRate    = 44100;
 
-static void startGenerator(AudioFileSourceGenerator::Mode mode, int freq = 1000);  // forward decl
+static void startGenerator(AudioFileSourceGenerator::Mode mode, int freq = 1000);
 
 int  getActiveButton()   { return activeButton; }
 int  getSelectedButton() { return selectedButton; }
 bool isAudioActive()     { return fadeState != IDLE || delayedButton >= 0; }
 
-// currentGain is the fade position (0–1). Actual I2S gain = currentGain × master × per-button.
 static float effectiveGain() {
   float perBtn = (activeButton >= 0) ? buttonGain[activeButton] : 1.0f;
   return currentGain * settings.masterGain * perBtn;
 }
 
 void audioSetup() {
-  out = new AudioOutputI2S();
+  out = new AudioOutputLimited();
   out->SetPinout(PIN_I2S_BCLK, PIN_I2S_WS, PIN_I2S_DOUT);
   out->SetGain(0.0f);
+  // DMA buffer zeroing happens in AudioOutputLimited::begin(), which is called
+  // by wav->begin() once the I2S driver is actually installed.
 }
 
 static void stopAudioInternal() {
-  if (wav) { wav->stop(); delete wav; wav = nullptr; }
-  if (src) { delete src;  src = nullptr; }
+  if (wav)   { wav->stop(); delete wav;  wav   = nullptr; }
+  if (src)   { delete src;  src   = nullptr; }
+  if (sdSrc) { delete sdSrc; sdSrc = nullptr; }
   fadeState    = IDLE;
   currentGain  = 0.0f;
   activeButton = -1;
   if (out) out->SetGain(0.0f);
 }
 
-static void startTrackNow(int idx) {
-  if (idx < 0 || idx >= NUM_BUTTONS || buttonFiles[idx].isEmpty()) return;
-
-  stopAudioInternal();
-  String path = String(AUDIO_PATH) + "/" + buttonFiles[idx];
-  src = new AudioFileSourceSD(path.c_str());
-
-  // Read WAV header to log specs and capture byte rate for scrubber
+// Open SD file, peek WAV header for logging, seek back to 0.
+static AudioFileSourceSD* openSdSource(const char* path,
+                                       uint16_t* outCh   = nullptr,
+                                       uint32_t* outSr   = nullptr,
+                                       uint16_t* outBits = nullptr) {
+  auto* s = new AudioFileSourceSD(path);
   uint8_t hdr[44];
-  if (src->read(hdr, 44) == 44 &&
+  if (s->read(hdr, 44) == 44 &&
       memcmp(hdr,     "RIFF", 4) == 0 &&
       memcmp(hdr + 8, "WAVE", 4) == 0) {
     uint16_t ch   = hdr[22] | (hdr[23] << 8);
@@ -74,14 +104,28 @@ static void startTrackNow(int idx) {
     uint16_t bits = hdr[34] | (hdr[35] << 8);
     uint32_t br   = sr * ch * (bits / 8);
     audioByteRate = br > 0 ? br : 44100;
-    LOG("Track btn%d: %uHz %uch %ubit — %s\n", idx + 1, sr, ch, bits, path.c_str());
+    if (outCh)   *outCh   = ch;
+    if (outSr)   *outSr   = sr;
+    if (outBits) *outBits = bits;
   }
-  src->seek(0, SEEK_SET);
+  s->seek(0, SEEK_SET);
+  return s;
+}
+
+static void startTrackNow(int idx) {
+  if (idx < 0 || idx >= NUM_BUTTONS || buttonFiles[idx].isEmpty()) return;
+
+  stopAudioInternal();
+  String path = String(AUDIO_PATH) + "/" + buttonFiles[idx];
+
+  uint16_t ch = 0, bits = 0; uint32_t sr = 0;
+  sdSrc = openSdSource(path.c_str(), &ch, &sr, &bits);
+  src   = new AudioFileSourceBuffer(sdSrc, 16 * 1024);
+  if (ch) LOG("Track btn%d: %uHz %uch %ubit — %s\n", idx+1, sr, ch, bits, path.c_str());
 
   wav = new AudioGeneratorWAV();
   currentGain = 0.0f;
   out->SetGain(0.0f);
-
   if (wav->begin(src, out)) {
     fadeState    = FADE_IN;
     lastFadeMs   = millis();
@@ -110,9 +154,8 @@ void playSelected() {
 }
 
 void requestTrack(int idx) {
-  selectTrack(idx);      // also update selection
-  delayedButton = -1;    // cancel any pending delayed start
-
+  selectTrack(idx);
+  delayedButton = -1;
   if (fadeState == IDLE) {
     scheduleTrack(idx);
   } else {
@@ -121,7 +164,6 @@ void requestTrack(int idx) {
       fadeState  = FADE_OUT;
       lastFadeMs = millis();
     }
-    // already fading out: pendingButton update is sufficient
   }
 }
 
@@ -131,13 +173,10 @@ void stopAndFadeOut() {
   if (fadeState == PLAYING || fadeState == FADE_IN) {
     fadeState  = FADE_OUT;
     lastFadeMs = millis();
-  } else if (fadeState == IDLE) {
-    // nothing to do
   }
 }
 
 void updateFade() {
-  // Process cross-core test requests (set by webserver on Core 0)
   if (pendingSeek) {
     pendingSeek = false;
     if (src && fadeState != IDLE) src->seek((int32_t)seekPos, SEEK_SET);
@@ -146,26 +185,26 @@ void updateFade() {
   if (testCmd != TEST_NONE) {
     TestCmd cmd = testCmd;
     testCmd = TEST_NONE;
-    if      (cmd == TEST_TONE)  startGenerator(AudioFileSourceGenerator::TONE, testFreq);
+    if (cmd == TEST_TONE)       startGenerator(AudioFileSourceGenerator::TONE, testFreq);
     else if (cmd == TEST_NOISE) startGenerator(AudioFileSourceGenerator::WHITE_NOISE);
-    else if (cmd == TEST_FILE)  {
+    else if (cmd == TEST_FILE) {
       stopAudioInternal();
-      src = new AudioFileSourceSD(testFilePath);
-      uint32_t sz = src->getSize();
+      sdSrc = new AudioFileSourceSD(testFilePath);
+      uint32_t sz = sdSrc->getSize();
       LOG("TEST_FILE: '%s'  size=%u\n", testFilePath, sz);
       if (sz == 0) {
         LOG("ERROR: file not found or empty: %s\n", testFilePath);
-        delete src; src = nullptr;
+        delete sdSrc; sdSrc = nullptr;
       } else {
+        uint8_t hdr[32];
+        if (sdSrc->read(hdr, 32) == 32) {
+          uint32_t br = hdr[28]|((uint32_t)hdr[29]<<8)|((uint32_t)hdr[30]<<16)|((uint32_t)hdr[31]<<24);
+          audioByteRate = br > 0 ? br : 44100;
+        }
+        sdSrc->seek(0, SEEK_SET);
+        src = new AudioFileSourceBuffer(sdSrc, 16 * 1024);
         wav = new AudioGeneratorWAV();
         currentGain = 0.0f; out->SetGain(0.0f);
-        // Read byte rate from WAV header (bytes 28-31) before decoder consumes it
-        uint8_t hdr[32];
-        if (src->read(hdr, 32) == 32) {
-          uint32_t br = hdr[28] | ((uint32_t)hdr[29]<<8) | ((uint32_t)hdr[30]<<16) | ((uint32_t)hdr[31]<<24);
-          audioByteRate = (br > 0) ? br : 44100;
-        }
-        src->seek(0, SEEK_SET);
         if (wav->begin(src, out)) {
           fadeState = FADE_IN; lastFadeMs = millis(); activeButton = -1;
           LOG("Test file playing  byteRate=%u\n", audioByteRate);
@@ -178,11 +217,9 @@ void updateFade() {
     else stopAndFadeOut();
   }
 
-  // Check start-delay timer (handset-up delay before audio begins)
   if (delayedButton >= 0 && fadeState == IDLE) {
     if (millis() - delayedStartMs >= (unsigned long)settings.startDelayMs) {
-      int b = delayedButton;
-      delayedButton = -1;
+      int b = delayedButton; delayedButton = -1;
       startTrackNow(b);
     }
     return;
@@ -190,23 +227,22 @@ void updateFade() {
 
   if (fadeState == IDLE) return;
 
-  // Always pump the audio decoder every loop iteration
   bool trackEnded = (wav && !wav->loop());
 
   bool timeToStep = (millis() - lastFadeMs >= (unsigned long)FADE_STEP_MS);
   if (timeToStep) lastFadeMs = millis();
 
   if (trackEnded) {
-    // Loop: reopen and restart the same file (pendingButton takes priority)
     if (pendingButton < 0 && activeButton >= 0 && buttonLoop[activeButton]) {
       int loopBtn = activeButton;
       stopAudioInternal();
       String path = String(AUDIO_PATH) + "/" + buttonFiles[loopBtn];
-      src = new AudioFileSourceSD(path.c_str());
-      wav = new AudioGeneratorWAV();
+      sdSrc = new AudioFileSourceSD(path.c_str());
+      src   = new AudioFileSourceBuffer(sdSrc, 16 * 1024);
+      wav   = new AudioGeneratorWAV();
       if (wav->begin(src, out)) {
         activeButton = loopBtn;
-        currentGain  = 1.0f;           // no fade-in on loop restart
+        currentGain  = 1.0f;
         out->SetGain(effectiveGain());
         fadeState = PLAYING;
       } else {
@@ -229,7 +265,6 @@ void updateFade() {
       out->SetGain(effectiveGain());
       if (currentGain >= 1.0f) fadeState = PLAYING;
       break;
-
     case FADE_OUT:
       step = (float)FADE_STEP_MS / settings.fadeOutMs;
       currentGain = max(currentGain - step, 0.0f);
@@ -239,7 +274,6 @@ void updateFade() {
         if (pendingButton >= 0) { int n = pendingButton; pendingButton = -1; scheduleTrack(n); }
       }
       break;
-
     default: break;
   }
 }
@@ -248,23 +282,23 @@ void updateFade() {
 
 static void startGenerator(AudioFileSourceGenerator::Mode mode, int freq) {
   stopAudioInternal();
-  audioByteRate = 22050 * 2;  // generator: 22050 Hz mono 16-bit
+  audioByteRate = 22050 * 2;
   src = new AudioFileSourceGenerator(mode, freq);
   wav = new AudioGeneratorWAV();
-  currentGain = 0.0f;
-  out->SetGain(0.0f);
+  // Start at full gain immediately — fading in from 0 triggers the MAX98357A
+  // auto-mute and causes a "be be beeeeep" stuttered start.
+  currentGain = 1.0f;
+  out->SetGain(effectiveGain());
   if (wav->begin(src, out)) {
-    fadeState    = FADE_IN;
-    lastFadeMs   = millis();
+    fadeState    = PLAYING;
     activeButton = -1;
-    LOG("Test tone: %s %dHz\n",
-      mode == AudioFileSourceGenerator::TONE ? "tone" : "noise", freq);
+    LOG("Test: %s %dHz\n",
+        mode == AudioFileSourceGenerator::TONE ? "tone" : "noise", freq);
   } else {
     stopAudioInternal();
   }
 }
 
-// Called from webserver (Core 0) — only sets flags, never touches audio objects
 void playTestTone(int freqHz)      { testFreq = freqHz; testCmd = TEST_TONE; }
 void playTestNoise()                {                    testCmd = TEST_NOISE; }
 void stopTest()                     {                    testCmd = TEST_STOP; }
@@ -281,36 +315,56 @@ AudioProgress audioGetProgress() {
 
 void setTargetGain(float g) {
   settings.masterGain = g;
-  if (out && (fadeState == PLAYING || fadeState == FADE_IN)) {
+  if (out && (fadeState == PLAYING || fadeState == FADE_IN))
     out->SetGain(effectiveGain());
-    LOG("Gain set to %.2f (effective %.2f)\n", g, effectiveGain());
+  LOG("Gain → %.2f\n", g);
+}
+
+// ─── Audio task ───────────────────────────────────────────────────────────────
+
+static void audioTaskFunc(void*) {
+  for (;;) {
+    updateFade();
+    vTaskDelay(1);
   }
 }
 
-// ─── Unified command handler ──────────────────────────────────────────────────
-// Safe to call from Core 1 (serial/loop) or Core 0 (webserver).
-// SD access in "ls" is guarded only by FatFs's internal mutex — acceptable for
-// a single-user installation but would need a proper lock in production.
+void startAudioTask() {
+  xTaskCreatePinnedToCore(audioTaskFunc, "audio", 8192, nullptr, 10, nullptr, 1);
+}
+
+// ─── Command handler ──────────────────────────────────────────────────────────
 
 void processCmd(const String& raw) {
   String cmd = raw; cmd.trim();
-  String lc  = cmd;  lc.toLowerCase();
+  String lc  = cmd; lc.toLowerCase();
 
-  // ── help ──────────────────────────────────────────────────────────────────
   if (lc == "help" || lc == "?") {
-    LOG("── Commands ─────────────────────────────\n"
-        "  ls              list audio files\n"
-        "  play <file>     play file from /audio/\n"
-        "  stop            stop playback\n"
-        "  status          show current state\n"
-        "  gain <0-4>      set master gain\n"
-        "  tone [Hz]       test tone (default 1kHz)\n"
-        "  noise           white noise\n"
-        "─────────────────────────────────────────\n");
+    LOG("── Playback ──────────────────────────────\n"
+        "  ls                  list audio files\n"
+        "  play <file>         play file from /audio/\n"
+        "  stop                stop playback\n"
+        "  status              progress + state\n"
+        "  seek <sec>          seek to time in current file\n"
+        "── Levels ────────────────────────────────\n"
+        "  gain <0-4>          master gain (default 1.0)\n"
+        "  fadein <ms>         fade-in duration\n"
+        "  fadeout <ms>        fade-out duration\n"
+        "  startdelay <ms>     delay before playback starts\n"
+        "── Buttons ───────────────────────────────\n"
+        "  buttons             show button assignments\n"
+        "  btn <n> <file>      assign file to button n (1-6)\n"
+        "  loop <n> [on|off]   get/set loop for button n\n"
+        "── Test signals ──────────────────────────\n"
+        "  tone [Hz]           test tone (default 1kHz)\n"
+        "  noise               white noise\n"
+        "── Info ──────────────────────────────────\n"
+        "  info <file>         detailed WAV file info\n"
+        "  config              show all current settings\n"
+        "──────────────────────────────────────────\n");
     return;
   }
 
-  // ── ls ────────────────────────────────────────────────────────────────────
   if (lc == "ls" || lc == "files") {
     LOG("── /audio/ ──────────────────────────────\n");
     File dir = SD.open(AUDIO_PATH);
@@ -323,7 +377,7 @@ void processCmd(const String& raw) {
         if (!n.endsWith(".wav") && !n.endsWith(".WAV")) continue;
         char info[80] = "";
         uint8_t hdr[44];
-        if (e.read(hdr, 44) == 44 && memcmp(hdr,"RIFF",4)==0) {
+        if (e.read(hdr, 44) == 44 && memcmp(hdr, "RIFF", 4) == 0) {
           uint16_t ch   = hdr[22]|(hdr[23]<<8);
           uint32_t sr   = hdr[24]|(hdr[25]<<8)|(hdr[26]<<16)|(hdr[27]<<24);
           uint16_t bits = hdr[34]|(hdr[35]<<8);
@@ -339,66 +393,163 @@ void processCmd(const String& raw) {
       dir.close();
     }
     if (!cnt) LOG("  (no .wav files)\n");
-    LOG("─────────────────────────────────────────\n"
-        "  play <filename>  to play\n");
+    LOG("─────────────────────────────────────────\n");
     return;
   }
 
-  // ── play ──────────────────────────────────────────────────────────────────
   if (lc.startsWith("play ")) {
     String name = cmd.substring(5); name.trim();
     if (name.isEmpty()) { LOG("Usage: play <filename>\n"); return; }
-    LOG("Requesting: play %s\n", name.c_str());
+    LOG("Playing: %s\n", name.c_str());
     playTestFile(name.c_str());
     return;
   }
 
-  // ── stop ──────────────────────────────────────────────────────────────────
   if (lc == "stop" || lc == "st") {
     stopTest();
-    LOG("Stop requested\n");
+    LOG("Stopped\n");
     return;
   }
 
-  // ── status ────────────────────────────────────────────────────────────────
   if (lc == "status") {
     AudioProgress p = audioGetProgress();
     if (p.playing && p.byteRate > 0) {
       float pos = (float)(p.pos > 44 ? p.pos - 44 : 0) / p.byteRate;
       float dur = (float)(p.size > 44 ? p.size - 44 : 0) / p.byteRate;
-      LOG("Playing: %.1f / %.1f sec  byteRate=%u\n", pos, dur, p.byteRate);
+      uint32_t ps = (uint32_t)pos, ds = (uint32_t)dur;
+      LOG("Playing: %u:%02u / %u:%02u  (%.0f%%)  byteRate=%u\n",
+          ps/60, ps%60, ds/60, ds%60,
+          dur > 0 ? 100.0f * pos / dur : 0.0f, p.byteRate);
     } else {
-      LOG("Not playing\n");
+      LOG("Idle\n");
     }
     return;
   }
 
-  // ── gain ──────────────────────────────────────────────────────────────────
-  if (lc.startsWith("gain ") || lc.startsWith("g ")) {
-    int sp = cmd.indexOf(' ');
-    float g = cmd.substring(sp + 1).toFloat();
-    setTargetGain(g);
-    LOG("Gain → %.2f\n", g);
+  if (lc.startsWith("seek ")) {
+    float sec = cmd.substring(5).toFloat();
+    AudioProgress p = audioGetProgress();
+    if (!p.playing || p.byteRate == 0) { LOG("Not playing\n"); return; }
+    uint32_t bytePos = 44 + (uint32_t)(sec * p.byteRate);
+    if (bytePos > p.size) bytePos = p.size;
+    audioSeek(bytePos);
+    LOG("Seek → %u:%02u\n", (uint32_t)sec/60, (uint32_t)sec%60);
     return;
   }
 
-  // ── tone ──────────────────────────────────────────────────────────────────
+  if (lc.startsWith("gain ") || lc.startsWith("g ")) {
+    float g = cmd.substring(cmd.indexOf(' ') + 1).toFloat();
+    setTargetGain(g);
+    return;
+  }
+
+  if (lc.startsWith("fadein ")) {
+    settings.fadeInMs = cmd.substring(7).toFloat();
+    LOG("Fade-in → %.0fms\n", settings.fadeInMs);
+    return;
+  }
+
+  if (lc.startsWith("fadeout ")) {
+    settings.fadeOutMs = cmd.substring(8).toFloat();
+    LOG("Fade-out → %.0fms\n", settings.fadeOutMs);
+    return;
+  }
+
+  if (lc.startsWith("startdelay ")) {
+    settings.startDelayMs = cmd.substring(11).toInt();
+    LOG("Start delay → %dms\n", settings.startDelayMs);
+    return;
+  }
+
+  if (lc == "buttons" || lc == "btn") {
+    LOG("── Button assignments ────────────────────\n");
+    for (int i = 0; i < NUM_BUTTONS; i++) {
+      LOG("  btn %d: %-40s  gain=%.2f  loop=%s\n",
+          i + 1,
+          buttonFiles[i].isEmpty() ? "(unassigned)" : buttonFiles[i].c_str(),
+          buttonGain[i], buttonLoop[i] ? "on" : "off");
+    }
+    LOG("─────────────────────────────────────────\n");
+    return;
+  }
+
+  if (lc.startsWith("btn ") && cmd.indexOf(' ', 4) > 0) {
+    int sp = cmd.indexOf(' ', 4);
+    int n  = cmd.substring(4, sp).toInt();
+    String f = cmd.substring(sp + 1); f.trim();
+    if (n < 1 || n > NUM_BUTTONS) { LOG("Button must be 1-%d\n", NUM_BUTTONS); return; }
+    buttonFiles[n - 1] = f;
+    LOG("btn %d → %s\n", n, f.c_str());
+    return;
+  }
+
+  if (lc.startsWith("loop ")) {
+    String rest = cmd.substring(5); rest.trim();
+    int n = rest.toInt();
+    if (n < 1 || n > NUM_BUTTONS) { LOG("Usage: loop <1-%d> [on|off]\n", NUM_BUTTONS); return; }
+    int sp2 = rest.indexOf(' ');
+    if (sp2 < 0) {
+      LOG("btn %d loop: %s\n", n, buttonLoop[n-1] ? "on" : "off");
+    } else {
+      String v = rest.substring(sp2 + 1); v.trim(); v.toLowerCase();
+      buttonLoop[n-1] = (v == "on" || v == "1");
+      LOG("btn %d loop → %s\n", n, buttonLoop[n-1] ? "on" : "off");
+    }
+    return;
+  }
+
   if (lc.startsWith("tone")) {
     int freq = 1000;
     String rest = cmd.substring(4); rest.trim();
-    if (rest.length() > 0) freq = rest.toInt();
+    if (rest.length()) freq = rest.toInt();
     if (freq <= 0) freq = 1000;
     playTestTone(freq);
-    LOG("Test tone %dHz\n", freq);
     return;
   }
 
-  // ── noise ─────────────────────────────────────────────────────────────────
-  if (lc == "noise" || lc == "no") {
+  if (lc == "noise") {
     playTestNoise();
-    LOG("White noise\n");
     return;
   }
 
-  LOG("Unknown: '%s'  (type 'help')\n", cmd.c_str());
+  if (lc.startsWith("info ")) {
+    String name = cmd.substring(5); name.trim();
+    String path = String(AUDIO_PATH) + "/" + name;
+    File f = SD.open(path.c_str());
+    if (!f) { LOG("Not found: %s\n", path.c_str()); return; }
+    uint32_t fsize = f.size();
+    uint8_t hdr[44];
+    if (f.read(hdr, 44) == 44 && memcmp(hdr, "RIFF", 4) == 0) {
+      uint16_t ch   = hdr[22]|(hdr[23]<<8);
+      uint32_t sr   = hdr[24]|(hdr[25]<<8)|(hdr[26]<<16)|(hdr[27]<<24);
+      uint16_t bits = hdr[34]|(hdr[35]<<8);
+      uint32_t br   = hdr[28]|(hdr[29]<<8)|(hdr[30]<<16)|(hdr[31]<<24);
+      uint32_t dSz  = hdr[40]|(hdr[41]<<8)|(hdr[42]<<16)|(hdr[43]<<24);
+      uint32_t dur  = br > 0 ? dSz / br : 0;
+      LOG("── %s\n"
+          "  Rate:     %uHz  |  Ch: %u (%s)  |  Bits: %u\n"
+          "  Duration: %u:%02u  |  Byte rate: %u/s\n"
+          "  Data: %u bytes  |  File: %u bytes\n",
+          name.c_str(), sr, ch, ch==1?"mono":"stereo", bits,
+          dur/60, dur%60, br, dSz, fsize);
+    } else {
+      LOG("Not a valid WAV: %s\n", path.c_str());
+    }
+    f.close();
+    return;
+  }
+
+  if (lc == "config") {
+    LOG("── Settings ──────────────────────────────\n"
+        "  gain:       %.2f\n"
+        "  fadein:     %.0fms\n"
+        "  fadeout:    %.0fms\n"
+        "  startdelay: %dms\n"
+        "─────────────────────────────────────────\n",
+        settings.masterGain, settings.fadeInMs,
+        settings.fadeOutMs, settings.startDelayMs);
+    return;
+  }
+
+  LOG("Unknown: '%s'  (try: help)\n", cmd.c_str());
 }

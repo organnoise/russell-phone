@@ -25,3 +25,5 @@ bool isAudioActive();
 
 // Unified command handler — callable from serial (loop) and web console (/api/cmd)
 void processCmd(const String& cmd);
+
+void startAudioTask();
