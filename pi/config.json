@@ -1,0 +1,35 @@
+{
+  "settings": {
+    "masterGain": 1.0,
+    "startDelay": 500,
+    "fadeInMs": 80.0,
+    "fadeOutMs": 120.0
+  },
+  "buttons": [
+    {
+      "file": "First_Sawmill_in_Squamish.wav",
+      "gain": 1.0,
+      "loop": true
+    },
+    {
+      "file": "",
+      "gain": 1.0,
+      "loop": true
+    },
+    {
+      "file": "",
+      "gain": 1.0,
+      "loop": true
+    },
+    {
+      "file": "",
+      "gain": 1.0,
+      "loop": true
+    },
+    {
+      "file": "",
+      "gain": 1.0,
+      "loop": true
+    }
+  ]
+}

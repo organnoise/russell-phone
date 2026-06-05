@@ -1,0 +1,8 @@
+# The Mill Phone — Pi build dependencies.
+# On Raspberry Pi OS, prefer the apt packages (see install.sh) — they are
+# prebuilt for the Pi. These pip lines are the fallback / reference versions.
+pygame>=2.1
+gpiozero>=1.6
+flask>=2.0
+# Optional — only needed for the `tone` / `noise` test generators:
+# numpy>=1.20
