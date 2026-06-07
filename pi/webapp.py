@@ -18,6 +18,11 @@ import logbus
 from player import wav_info
 from console import run_command
 
+try:
+    import wifi_manager as _wifi
+except ImportError:
+    _wifi = None
+
 app = Flask(__name__, static_folder=None)
 
 # Wired up by start_web()
@@ -90,8 +95,22 @@ def api_state():
 @app.route("/api/status")
 def api_status():
     ip = _local_ip()
+    if _wifi:
+        try:
+            ws = _wifi.status()
+            return jsonify({
+                "connected": ws["connected"],
+                "sta_ssid":  ws["ssid"] or hwconfig.HOSTNAME,
+                "sta_ip":    ip,
+                "ap_ip":     ws["ap_ip"] if ws["ap_active"] else ip,
+                "ap_active": ws["ap_active"],
+                "ap_ssid":   ws["ap_ssid"],
+            })
+        except Exception:
+            pass
     return jsonify({"ap_ip": ip, "sta_ip": ip,
-                    "sta_ssid": hwconfig.HOSTNAME, "connected": True})
+                    "sta_ssid": hwconfig.HOSTNAME, "connected": True,
+                    "ap_active": False, "ap_ssid": ""})
 
 
 # ── Config (buttons) ─────────────────────────────────────────────────────────
@@ -99,7 +118,11 @@ def api_status():
 def api_config():
     buttons = [{"file": _cfg.button_files[i], "gain": _cfg.button_gain[i],
                 "loop": _cfg.button_loop[i]} for i in range(hwconfig.NUM_BUTTONS)]
-    return jsonify({"buttons": buttons, "wifi": []})
+    try:
+        wifi = _wifi.saved_networks() if _wifi else []
+    except Exception:
+        wifi = []
+    return jsonify({"buttons": buttons, "wifi": wifi})
 
 
 @app.route("/api/config/buttons", methods=["POST"])
@@ -195,6 +218,15 @@ def api_test_status():
                     "size": size, "byteRate": byte_rate})
 
 
+@app.route("/api/inputs")
+def api_inputs():
+    states = _controller.raw_states() if _controller else {
+        "buttons": [False] * hwconfig.NUM_BUTTONS,
+        "hook": False, "reset": False,
+    }
+    return jsonify(states)
+
+
 @app.route("/api/cmd", methods=["POST"])
 def api_cmd():
     d = request.get_json(force=True, silent=True) or {}
@@ -244,10 +276,72 @@ def api_files_upload():
     return jsonify({"ok": True})
 
 
-# ── WiFi (managed by the OS on the Pi — stub so the UI loads) ────────────────
+# ── WiFi ─────────────────────────────────────────────────────────────────────
+@app.route("/api/wifi/scan")
+def api_wifi_scan():
+    if not _wifi:
+        return jsonify([])
+    try:
+        return jsonify(_wifi.available_networks())
+    except Exception as e:
+        log("WiFi scan error: %s" % e)
+        return jsonify([])
+
+
 @app.route("/api/wifi", methods=["POST"])
 def api_wifi():
-    log("WiFi is managed by Raspberry Pi OS — use raspi-config / nmcli on the Pi")
+    if not _wifi:
+        log("wifi_manager not available")
+        return jsonify({"ok": False, "msg": "wifi_manager not available"})
+    d = request.get_json(force=True, silent=True) or {}
+    action = d.get("action", "")
+
+    if action == "save":
+        ssid = d.get("ssid", "").strip()
+        password = d.get("password", "")
+        if not ssid:
+            return jsonify({"ok": False, "msg": "No SSID provided"}), 400
+        ok = _wifi.save_network(ssid, password)
+        log("WiFi: saved '%s' (%s)" % (ssid, "ok" if ok else "failed"))
+        return jsonify({"ok": ok, "msg": "Saved — will connect automatically when in range"})
+
+    if action == "connect":
+        name = d.get("name", "").strip()
+        if not name:
+            return jsonify({"ok": False, "msg": "No connection name"}), 400
+        log("WiFi: activating '%s'…" % name)
+        ok, msg = _wifi.activate(name)
+        log("WiFi: %s" % msg)
+        return jsonify({"ok": ok, "msg": msg})
+
+    if action == "add":
+        ssid = d.get("ssid", "").strip()
+        password = d.get("password", "")
+        if not ssid:
+            return jsonify({"ok": False, "msg": "No SSID provided"}), 400
+        log("WiFi: connecting to '%s'…" % ssid)
+        ok, msg = _wifi.connect(ssid, password)
+        log("WiFi: %s" % msg)
+        return jsonify({"ok": ok, "msg": msg})
+
+    elif action == "remove":
+        name = d.get("ssid", "").strip()
+        if name:
+            ok = _wifi.remove(name)
+            log("WiFi: removed '%s'" % name)
+            return jsonify({"ok": ok})
+
+    elif action == "ap_start":
+        ok = _wifi.start_ap()
+        if ok:
+            log("AP started — connect to '%s' at http://%s" % (_wifi.AP_SSID, _wifi.AP_IP))
+        return jsonify({"ok": ok})
+
+    elif action == "ap_stop":
+        _wifi.stop_ap()
+        log("AP stopped")
+        return jsonify({"ok": True})
+
     return jsonify({"ok": True})
 
 

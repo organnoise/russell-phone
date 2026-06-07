@@ -10,6 +10,9 @@ function goTab(el, name) {
   el.classList.add('active');
   if (name === 'files' || name === 'settings') loadFiles();
   if (name === 'wifi')     loadStatus();
+  if (name === 'settings') startInputPolling();
+  else                     stopInputPolling();
+  if (name === 'wifi') _doScan(false);
 }
 
 // ── Toast ─────────────────────────────────────────────────────────────────────
@@ -40,18 +43,19 @@ function renderButtons() {
       <div class="btn-row" id="brow${i}">
         <div class="play-dot" id="pdot${i}"></div>
         <span class="btn-label">Button ${i+1}</span>
-        <select id="bs${i}">${opts}</select>
+        <select id="bs${i}" onchange="onButtonChange()">${opts}</select>
         <button class="chevron" id="chev${i}" onclick="toggleExtras(${i})" title="Volume &amp; loop">▼</button>
       </div>
-      ${missing ? `<div class="missing-warn">&#9888; "${cur}" not on SD card — select a replacement and Save</div>` : ''}
+      ${missing ? `<div class="missing-warn">&#9888; "${cur}" not on SD card — select a replacement</div>` : ''}
       <div class="btn-extras" id="bex${i}">
         <span class="vol-label">Vol</span>
         <input type="range" class="vol-slider" id="bvol${i}" min="0" max="200" step="5" value="${gainPct}"
-               oninput="document.getElementById('bvolv${i}').textContent=this.value+'%'">
+               oninput="document.getElementById('bvolv${i}').textContent=this.value+'%'"
+               onchange="onButtonChange()">
         <span class="vol-val" id="bvolv${i}">${gainPct}%</span>
         <label class="loop-label">
           <span class="toggle">
-            <input type="checkbox" id="bloop${i}"${loop?' checked':''}>
+            <input type="checkbox" id="bloop${i}"${loop?' checked':''} onchange="onButtonChange()">
             <span class="toggle-track"></span>
           </span>
           Loop
@@ -68,7 +72,13 @@ function toggleExtras(i) {
   btn.textContent = open ? '▲' : '▼';
 }
 
-async function saveButtons() {
+let btnSaveDebounce;
+function onButtonChange() {
+  clearTimeout(btnSaveDebounce);
+  btnSaveDebounce = setTimeout(() => saveButtons(true), 400);
+}
+
+async function saveButtons(silent = false) {
   const payload = Array.from({length: btnConfig.length}, (_, i) => ({
     file: document.getElementById('bs'   + i)?.value   || '',
     gain: (parseInt(document.getElementById('bvol' + i)?.value  || 100)) / 100,
@@ -77,8 +87,8 @@ async function saveButtons() {
   const r = await fetch('/api/config/buttons', {
     method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
   });
-  if (r.ok) { btnConfig = payload; toast('Saved!', 'ok'); }
-  else toast('Save failed', 'err');
+  if (r.ok) { btnConfig = payload; if (!silent) toast('Saved!', 'ok'); }
+  else if (!silent) toast('Save failed', 'err');
 }
 
 // ── State polling (active/selected button, handset) ───────────────────────────
@@ -451,6 +461,35 @@ function formatTime(bytes, byteRate) {
   return `${m}:${s.toString().padStart(2,'0')}`;
 }
 
+// ── GPIO input monitor ────────────────────────────────────────────────────────
+
+let inputPollTimer = null;
+
+function startInputPolling() {
+  stopInputPolling();
+  pollInputs();
+  inputPollTimer = setInterval(pollInputs, 200);
+}
+
+function stopInputPolling() {
+  if (inputPollTimer) { clearInterval(inputPollTimer); inputPollTimer = null; }
+}
+
+async function pollInputs() {
+  try {
+    const d = await fetch('/api/inputs').then(r => r.json());
+    const btns = d.buttons || [];
+    for (let i = 0; i < 5; i++) {
+      const el = document.getElementById('inp-btn-' + i);
+      if (el) el.classList.toggle('active', !!btns[i]);
+    }
+    const hook = document.getElementById('inp-hook');
+    if (hook) hook.classList.toggle('active', !!d.hook);
+    const rst = document.getElementById('inp-reset');
+    if (rst) rst.classList.toggle('active', !!d.reset);
+  } catch {}
+}
+
 async function loadSettings() {
   try {
     const s = await fetch('/api/settings').then(r => r.json());
@@ -490,28 +529,111 @@ async function loadStatus() {
   try {
     const d = await fetch('/api/status').then(r => r.json());
     document.getElementById('dot').className = 'dot' + (d.connected ? ' on' : '');
-    document.getElementById('staLabel').textContent = d.connected ? d.sta_ssid : '';
+    document.getElementById('staLabel').textContent = d.connected ? d.sta_ssid : (d.ap_active ? 'Hotspot' : '');
+
+    // AP mode banner
+    const banner = document.getElementById('apBanner');
+    if (banner) {
+      banner.style.display = d.ap_active ? '' : 'none';
+      const ssidEl = document.getElementById('apBannerSsid');
+      if (ssidEl) ssidEl.textContent = d.ap_ssid || 'MillPhone-Setup';
+    }
+
     document.getElementById('statusBlock').innerHTML = `
       <div class="info-pair"><span class="info-key">Hostname</span>
         <span><a href="http://themillphone.local" style="color:#e0e0e0">themillphone.local</a></span></div>
-      <div class="info-pair"><span class="info-key">AP Network</span><span>The Mill Phone</span></div>
-      <div class="info-pair"><span class="info-key">AP Address</span><span>http://${d.ap_ip}</span></div>
       <div class="info-pair"><span class="info-key">WiFi</span>
-        <span>${d.connected ? '&#10003; '+d.sta_ssid : 'Not connected'}</span></div>
+        <span>${d.connected ? '&#10003; ' + d.sta_ssid : '<span style="color:#f38ba8">Not connected</span>'}</span></div>
       ${d.connected ? `<div class="info-pair"><span class="info-key">Local IP</span><span>http://${d.sta_ip}</span></div>` : ''}
+      ${d.ap_active ? `<div class="info-pair"><span class="info-key">Hotspot</span>
+        <span>${d.ap_ssid} &mdash; http://${d.ap_ip}</span></div>` : ''}
     `;
   } catch {}
   try {
     const d = await fetch('/api/config').then(r => r.json());
     wifiList = d.wifi || [];
-    document.getElementById('wifiList').innerHTML = wifiList.length
-      ? wifiList.map(n => `
-          <div class="wifi-row">
-            <span class="wifi-name">${n.ssid}</span>
-            <button class="btn btn-danger" onclick="removeWifi('${n.ssid}')">Remove</button>
-          </div>`).join('')
-      : '<div class="empty">No saved networks</div>';
+    renderWifiList();
   } catch {}
+}
+
+let scanResults = [];
+let _scanInProgress = false;
+
+async function _doScan(showSpinner) {
+  if (_scanInProgress) return;
+  _scanInProgress = true;
+  const btn = document.getElementById('scanBtn');
+  if (showSpinner && btn) { btn.textContent = 'Scanning…'; btn.style.pointerEvents = 'none'; }
+  try {
+    scanResults = await fetch('/api/wifi/scan').then(r => r.json());
+    renderScanResults(scanResults);
+    renderWifiList();    // update Connect buttons on saved networks
+  } catch { if (showSpinner) toast('Scan failed', 'err'); }
+  finally {
+    _scanInProgress = false;
+    if (btn) { btn.textContent = '↻ Scan'; btn.style.pointerEvents = ''; }
+  }
+}
+
+function scanWifi() { _doScan(true); }
+
+function renderScanResults(nets) {
+  const el = document.getElementById('scanResults');
+  if (!el) return;
+  el.innerHTML = nets.length
+    ? nets.map(n => `<div class="wifi-row">
+        <span class="wifi-name">${n.ssid}
+          ${n.active ? '<span style="color:#a6e3a1;font-size:.78em"> &#10003; connected</span>' : ''}
+          <span style="color:#6c7086;font-size:.8em"> ${n.signal}% &middot; ${n.security}</span>
+        </span>
+        ${n.active ? '' : `<button class="btn btn-secondary" style="padding:3px 8px;font-size:.8em"
+                onclick="fillSsid('${n.ssid.replace(/'/g,"\\'")}')">Use</button>`}
+      </div>`).join('')
+    : '<div class="empty" style="font-size:.85em">No networks found</div>';
+}
+
+function renderWifiList() {
+  const el = document.getElementById('wifiList');
+  if (!el) return;
+  const bySSID = {};
+  scanResults.forEach(n => { bySSID[n.ssid] = n; });
+  el.innerHTML = wifiList.length
+    ? wifiList.map(n => {
+        const scan = bySSID[n.ssid];
+        const inRange   = !!scan;
+        const connected = scan && scan.active;
+        return `<div class="wifi-row">
+          <span class="wifi-name">${n.ssid}
+            ${connected ? '<span style="color:#a6e3a1;font-size:.78em"> &#10003; connected</span>' : ''}
+          </span>
+          <div style="display:flex;gap:6px">
+            ${inRange && !connected
+              ? `<button class="btn btn-secondary" style="padding:4px 10px"
+                         onclick="connectSaved('${n.name.replace(/'/g,"\\'")}','${n.ssid.replace(/'/g,"\\'")}')">Connect</button>`
+              : ''}
+            <button class="btn btn-danger" onclick="removeWifi('${n.name.replace(/'/g,"\\'")}')">Remove</button>
+          </div>
+        </div>`;
+      }).join('')
+    : '<div class="empty">No saved networks</div>';
+}
+
+async function connectSaved(name, ssid) {
+  toast('Connecting to ' + ssid + '…');
+  const r = await fetch('/api/wifi', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({action: 'connect', name})
+  });
+  const d = await r.json().catch(() => ({ok: false}));
+  if (d.ok) {
+    toast('Connected to ' + ssid, 'ok');
+    setTimeout(loadStatus, 2000);
+  } else toast(d.msg || 'Connection failed', 'err');
+}
+
+function fillSsid(ssid) {
+  document.getElementById('newSsid').value = ssid;
+  document.getElementById('newPass').focus();
 }
 
 async function addWifi() {
@@ -520,20 +642,22 @@ async function addWifi() {
   if (!ssid) { toast('Enter a network name', 'err'); return; }
   const r = await fetch('/api/wifi', {
     method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({action:'add', ssid, password: pass})
+    body: JSON.stringify({action:'save', ssid, password: pass})
   });
-  if (r.ok) {
+  const d = await r.json().catch(() => ({ok: false, msg: 'error'}));
+  if (d.ok) {
     document.getElementById('newSsid').value = '';
     document.getElementById('newPass').value = '';
-    toast('Added ' + ssid + ' — connecting…', 'ok');
-    setTimeout(loadStatus, 2000);
-  } else toast('Failed', 'err');
+    document.getElementById('scanResults').innerHTML = '';
+    toast('Saved ' + ssid, 'ok');
+    setTimeout(loadStatus, 1000);
+  } else toast(d.msg || 'Failed', 'err');
 }
 
-async function removeWifi(ssid) {
+async function removeWifi(name) {
   await fetch('/api/wifi', {method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({action:'remove', ssid})});
-  toast(ssid + ' removed', 'ok');
+    body: JSON.stringify({action:'remove', ssid: name})});
+  toast(name + ' removed', 'ok');
   loadStatus();
 }
 

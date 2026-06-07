@@ -1,0 +1,8 @@
+# Allows the mill phone app (running as 'phone') to manage WiFi via nmcli
+# without a password prompt. Required for hotspot creation and adding/removing
+# network connections.
+#
+# Install with:
+#   sudo cp ~/millphone/sudoers-millphone /etc/sudoers.d/millphone
+#   sudo chmod 440 /etc/sudoers.d/millphone
+phone ALL=(ALL) NOPASSWD: /usr/bin/nmcli

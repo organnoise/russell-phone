@@ -25,6 +25,13 @@ PIN_HOOK = 25
 HOOK_DEBOUNCE_S = 0.20          # was HOOK_DEBOUNCE_MS = 200
 BUTTON_DEBOUNCE_S = 0.05        # dial-button debounce
 
+# ── Mechanical reset / clear switch ─────────────────────────────────────────
+# Pressing this untoggled all dial buttons physically, so the software should
+# treat it as "stop everything" — same effect as putting the handset down.
+# Wire one leg to this pin, other leg to GND (same as all other buttons).
+PIN_RESET = 26
+RESET_DEBOUNCE_S = 0.05
+
 # ── Paths ────────────────────────────────────────────────────────────────────
 import os
 BASE_DIR    = os.path.dirname(os.path.abspath(__file__))

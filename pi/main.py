@@ -7,13 +7,33 @@ over SSH). Mirrors the structure of the ESP32 main.cpp setup()/loop().
 """
 import signal
 import sys
+import threading
+import time
 
 import hwconfig
+import logbus
 from config_store import Config
 from player import AudioPlayer
 from buttons import HandsetController
 from console import run_command
 from webapp import start_web
+
+
+def _wifi_fallback():
+    """Wait 8 s for NetworkManager to connect; start AP hotspot if it doesn't."""
+    time.sleep(8)
+    try:
+        import wifi_manager
+        if not wifi_manager.is_connected():
+            logbus.log("No WiFi after 8s — starting access point '%s'" % wifi_manager.AP_SSID)
+            if wifi_manager.start_ap():
+                logbus.log("AP active — connect to '%s' (password: %s) then open http://%s" % (
+                    wifi_manager.AP_SSID, wifi_manager.AP_PASSWORD, wifi_manager.AP_IP))
+            else:
+                logbus.log("AP start failed — run: sudo cp ~/millphone/sudoers-millphone "
+                           "/etc/sudoers.d/millphone && sudo chmod 440 /etc/sudoers.d/millphone")
+    except Exception as e:
+        logbus.log("wifi_fallback error: %s" % e)
 
 
 def main():
@@ -30,6 +50,7 @@ def main():
         print("GPIO unavailable (%s) — buttons disabled, web/console still work" % e)
 
     start_web(player, cfg, controller)
+    threading.Thread(target=_wifi_fallback, daemon=True, name="wifi-fallback").start()
 
     print(run_command("help", player, cfg, controller))
     print("\nType commands below (or Ctrl-C to quit):")

@@ -5,6 +5,29 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The Mill Phone</title>
 <link rel="stylesheet" href="style.css">
+<style>
+.inp-pill {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: #1e1e2e;
+  border: 1px solid #313244;
+  font-size: 0.83em;
+  color: #6c7086;
+  transition: border-color 0.15s, color 0.15s;
+}
+.inp-pill.active { border-color: #a6e3a1; color: #cdd6f4; }
+.inp-led {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: #45475a;
+  flex-shrink: 0;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+.inp-pill.active .inp-led { background: #a6e3a1; box-shadow: 0 0 5px #a6e3a1; }
+</style>
 </head>
 <body>
 
@@ -29,7 +52,6 @@
     <div id="btnRows"><div class="empty">Loading…</div></div>
   </div>
   <div class="actions">
-    <button class="btn btn-primary" onclick="saveButtons()">Save Assignments</button>
     <button class="btn btn-secondary" onclick="loadAll()">Refresh</button>
   </div>
 </div>
@@ -130,10 +152,33 @@
       </div>
     </div>
   </div>
+  <div class="card" style="margin-top:14px">
+    <div class="card-title">GPIO Inputs</div>
+    <div id="inputGrid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0 4px">
+      <div class="inp-pill" id="inp-btn-0"><span class="inp-led"></span>Button 1</div>
+      <div class="inp-pill" id="inp-btn-1"><span class="inp-led"></span>Button 2</div>
+      <div class="inp-pill" id="inp-btn-2"><span class="inp-led"></span>Button 3</div>
+      <div class="inp-pill" id="inp-btn-3"><span class="inp-led"></span>Button 4</div>
+      <div class="inp-pill" id="inp-btn-4"><span class="inp-led"></span>Button 5</div>
+      <div class="inp-pill" id="inp-hook"><span class="inp-led"></span>Hook Up</div>
+      <div class="inp-pill" id="inp-reset"><span class="inp-led"></span>Reset</div>
+    </div>
+    <p class="setting-hint" style="margin-top:4px">Live GPIO state · updates every 200 ms.</p>
+  </div>
 </div>
 
 <!-- ── WIFI TAB ───────────────────────────────────────────────────────────── -->
 <div id="tab-wifi" class="tab">
+
+  <!-- shown only when AP mode is active -->
+  <div id="apBanner" style="display:none;margin-bottom:12px;padding:12px 14px;border-radius:8px;background:#2a2000;border:1px solid #f9e2af;color:#f9e2af">
+    <strong>&#9888; Hotspot active</strong> — not connected to WiFi.<br>
+    <span style="font-size:.88em;color:#cdd6f4">
+      Connect to <strong id="apBannerSsid"></strong> (password: <code>millphone12</code>),
+      then use the form below to add your network.
+    </span>
+  </div>
+
   <div class="card">
     <div class="card-title">Connection Status</div>
     <div id="statusBlock"><div class="empty">Loading…</div></div>
@@ -143,10 +188,15 @@
     <div id="wifiList"><div class="empty">Loading…</div></div>
   </div>
   <div class="card">
-    <div class="card-title">Add Network</div>
+    <div class="card-title">
+      Add Network
+      <button class="btn-link" id="scanBtn" onclick="scanWifi()" style="margin-left:8px">&#8635; Scan</button>
+    </div>
+    <div id="scanResults" style="margin-bottom:8px"></div>
     <input type="text" id="newSsid" placeholder="Network name (SSID)">
     <input type="password" id="newPass" placeholder="Password (blank = open network)">
-    <button class="btn btn-primary" onclick="addWifi()">Add &amp; Connect</button>
+    <button class="btn btn-primary" onclick="addWifi()">Save Network</button>
+    <p class="setting-hint" style="margin-top:6px">Credentials are saved — Pi connects automatically when this network is in range.</p>
   </div>
 </div>
 
