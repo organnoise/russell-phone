@@ -45,10 +45,17 @@ HOSTNAME  = "themillphone"
 # a normal user, set MILLPHONE_WEB_PORT=8080 in the environment.
 WEB_PORT  = int(os.environ.get("MILLPHONE_WEB_PORT", "80"))
 
+# ── NeoPixel LEDs (WS2812) via SPI MOSI ─────────────────────────────────────
+# Requires SPI enabled: sudo raspi-config → Interface Options → SPI → Enable
+# Library: pip3 install adafruit-circuitpython-neopixel-spi adafruit-blinka
+PIN_LEDS       = 10     # BCM 10 = SPI0 MOSI = physical pin 19
+NUM_LEDS       = 6      # 5 buttons + 1 hook indicator
+LED_BRIGHTNESS = 0.4    # 0.0–1.0; start moderate — WS2812 at full brightness draws ~60mA each
+
 # ── Audio ────────────────────────────────────────────────────────────────────
 # Mixer output format. The music streamer resamples each file to this on the fly,
 # so files of any sample rate (8k / 11k / 22k / 44.1k) play correctly.
-MIXER_FREQ     = 44100
+MIXER_FREQ     = 44100          # pygame fadeout has edge-case bug when file rate == mixer rate (48k)
 MIXER_SIZE     = -16            # signed 16-bit
 MIXER_CHANNELS = 2             # stereo output (mono files are upmixed)
-MIXER_BUFFER   = 1024          # SDL buffer in samples; raise to 2048 if you hear underruns
+MIXER_BUFFER   = 4096          # large buffer for underrun protection; fades use SDL-native methods so buffer size doesn't affect them

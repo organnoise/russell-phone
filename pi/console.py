@@ -27,6 +27,9 @@ HELP = """\
 -- Test signals ----------------------------
   tone [Hz]           test tone (default 1kHz)
   noise               white noise
+-- LEDs ------------------------------------
+  led test [n]        flash LED n: red→green→blue (default 0)
+  led off             all LEDs off
 -- Info ------------------------------------
   info <file>         detailed WAV file info
   config              show all current settings
@@ -53,7 +56,7 @@ def _list_audio():
     return "\n".join(out)
 
 
-def run_command(raw, player, cfg, controller=None):
+def run_command(raw, player, cfg, controller=None, leds=None):
     cmd = raw.strip()
     lc = cmd.lower()
 
@@ -171,5 +174,15 @@ def run_command(raw, player, cfg, controller=None):
                 "--------------------------------------------" % (
                 cfg.master_gain, cfg.test_gain, cfg.fade_in_ms,
                 cfg.fade_out_ms, cfg.start_delay))
+
+    if lc.startswith("led"):
+        if not leds:
+            return "LED controller not available"
+        parts = lc.split()
+        if len(parts) >= 2 and parts[1] == "off":
+            leds.off()
+            return "LEDs off"
+        n = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else 0
+        return leds.test_pixel(n)
 
     return "Unknown: '%s'  (try: help)" % cmd

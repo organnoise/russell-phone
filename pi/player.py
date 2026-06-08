@@ -160,10 +160,11 @@ class AudioPlayer:
         pygame.mixer.stop()              # kill any test tone/noise channels first
         v = max(0.0, min(1.0, volume))
         pygame.mixer.music.load(path)
-        pygame.mixer.music.set_volume(0.0)               # start silent…
-        pygame.mixer.music.play(loops=-1 if loop else 0)
-        self._music_cur = 0.0                            # …and let the ramp fade it in
-        self._ramp_music_to(v, fade_in_ms / 1000.0)
+        pygame.mixer.music.set_volume(v)
+        pygame.mixer.music.play(loops=-1 if loop else 0,
+                                fade_ms=int(fade_in_ms) if fade_in_ms > 0 else 0)
+        self._music_cur  = v     # ramp already at target — no Python stepping needed
+        self._music_step = 0.0
         self._play_base_s = 0.0                          # reset position clock
         self._play_t0     = time.monotonic()
         return True
@@ -215,14 +216,16 @@ class AudioPlayer:
                 logbus.log("Test playing: %s" % name)
 
     def stop_fade(self):
-        """Handset down / stop — fade out via the ramp, then stop (click-free)."""
+        """Handset down / stop — SDL-native fade out (sample-level, no stepping)."""
         with self.lock:
             self._cancel_delay()
-            ft = max(0.001, self.cfg.fade_out_ms / 1000.0)
+            ft_ms = max(1, int(self.cfg.fade_out_ms))
             if pygame.mixer.music.get_busy():
-                self._ramp_music_to(0.0, ft, stop0=True)   # ramp to 0, then stop
+                pygame.mixer.music.fadeout(ft_ms)
+                self._music_step = 0.0
+                self._music_stop0 = False
             if self._tone_channel is not None and self._tone_channel.get_busy():
-                self._ramp_tone_to(0.0, ft, stop0=True)
+                self._ramp_tone_to(0.0, ft_ms / 1000.0, stop0=True)
             self.active_button = -1
         logbus.log("Stop (fade-out %dms)" % self.cfg.fade_out_ms)
 
@@ -277,6 +280,12 @@ class AudioPlayer:
             if self.active_button >= 0:
                 self._ramp_music_to(self._compute_music_target(), self.RAMP_GAIN_TIME)
         logbus.log("Gain -> %.2f" % g)
+
+    def refresh_volume(self):
+        """Re-apply current config volume to an already-playing stream (e.g. after per-button gain change)."""
+        with self.lock:
+            if pygame.mixer.music.get_busy() and self.active_button >= 0:
+                self._ramp_music_to(self._compute_music_target(), self.RAMP_GAIN_TIME)
 
     def set_test_gain(self, g):
         with self.lock:

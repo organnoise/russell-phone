@@ -15,6 +15,7 @@ import logbus
 from config_store import Config
 from player import AudioPlayer
 from buttons import HandsetController
+from leds import LedController
 from console import run_command
 from webapp import start_web
 
@@ -43,13 +44,18 @@ def main():
     cfg = Config().load()
     player = AudioPlayer(cfg)
 
+    leds = LedController()
+    leds.setup()
+
     controller = HandsetController(player)
     try:
         controller.setup()
     except Exception as e:                       # not on a Pi, or GPIO unavailable
         print("GPIO unavailable (%s) — buttons disabled, web/console still work" % e)
 
-    start_web(player, cfg, controller)
+    leds.set_sources(player, controller)
+
+    start_web(player, cfg, controller, leds)
     threading.Thread(target=_wifi_fallback, daemon=True, name="wifi-fallback").start()
 
     print(run_command("help", player, cfg, controller))

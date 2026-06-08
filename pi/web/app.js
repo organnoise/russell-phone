@@ -50,8 +50,8 @@ function renderButtons() {
       <div class="btn-extras" id="bex${i}">
         <span class="vol-label">Vol</span>
         <input type="range" class="vol-slider" id="bvol${i}" min="0" max="200" step="5" value="${gainPct}"
-               oninput="document.getElementById('bvolv${i}').textContent=this.value+'%'"
-               onchange="onButtonChange()">
+               oninput="document.getElementById('bvolv${i}').textContent=this.value+'%'; onButtonChange()"
+               ondblclick="resetVol(${i})">
         <span class="vol-val" id="bvolv${i}">${gainPct}%</span>
         <label class="loop-label">
           <span class="toggle">
@@ -76,6 +76,12 @@ let btnSaveDebounce;
 function onButtonChange() {
   clearTimeout(btnSaveDebounce);
   btnSaveDebounce = setTimeout(() => saveButtons(true), 400);
+}
+
+function resetVol(i) {
+  document.getElementById('bvol'  + i).value = 100;
+  document.getElementById('bvolv' + i).textContent = '100%';
+  onButtonChange();
 }
 
 async function saveButtons(silent = false) {
@@ -350,7 +356,7 @@ dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('drag
 let gainDebounce, fadeDebounce;
 
 function onGainSlider(el) {
-  document.getElementById('gainVal').textContent = parseFloat(el.value).toFixed(2);
+  document.getElementById('gainVal').textContent = Math.round(parseFloat(el.value) * 100) + '%';
   clearTimeout(gainDebounce);
   gainDebounce = setTimeout(() => onSettingChange(), 80);
 }
@@ -504,6 +510,12 @@ function formatTime(bytes, byteRate) {
   return `${m}:${s.toString().padStart(2,'0')}`;
 }
 
+// ── LED test ──────────────────────────────────────────────────────────────────
+async function testLed() {
+  const n = document.getElementById('ledTestSelect')?.value ?? 0;
+  await fetch(`/api/leds/test?n=${n}`);
+}
+
 // ── GPIO input monitor ────────────────────────────────────────────────────────
 
 let inputPollTimer = null;
@@ -538,7 +550,7 @@ async function loadSettings() {
     const s = await fetch('/api/settings').then(r => r.json());
     const g = document.getElementById('masterGain');
     g.value = s.masterGain;
-    document.getElementById('gainVal').textContent = parseFloat(s.masterGain).toFixed(2);
+    document.getElementById('gainVal').textContent = Math.round(parseFloat(s.masterGain) * 100) + '%';
     if (s.testGain != null) {
       document.getElementById('testGain').value = s.testGain;
       document.getElementById('testGainVal').textContent = parseFloat(s.testGain).toFixed(2);
@@ -718,7 +730,7 @@ async function loadAll() {
 
     // Populate settings form
     document.getElementById('masterGain').value = sets.masterGain;
-    document.getElementById('gainVal').textContent = parseFloat(sets.masterGain).toFixed(2);
+    document.getElementById('gainVal').textContent = Math.round(parseFloat(sets.masterGain) * 100) + '%';
     document.getElementById('startDelay').value = sets.startDelay;
     document.getElementById('fadeInMs').value = sets.fadeInMs;
     document.getElementById('fadeInVal').textContent = sets.fadeInMs + 'ms';

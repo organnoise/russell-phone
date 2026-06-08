@@ -29,6 +29,7 @@ app = Flask(__name__, static_folder=None)
 _player = None
 _cfg = None
 _controller = None
+_leds = None
 
 # ── SSE log broadcast ────────────────────────────────────────────────────────
 _subscribers = []
@@ -134,6 +135,7 @@ def api_config_buttons():
         _cfg.button_gain[i]  = float(b.get("gain", 1.0))
         _cfg.button_loop[i]  = bool(b.get("loop", True))
     _cfg.save()
+    _player.refresh_volume()
     return jsonify({"ok": True})
 
 
@@ -218,6 +220,24 @@ def api_test_status():
                     "size": size, "byteRate": byte_rate})
 
 
+@app.route("/api/leds/test")
+def api_leds_test():
+    n = int(request.args.get("n", 0))
+    if _leds:
+        msg = _leds.test_pixel(n)
+    else:
+        msg = "LED controller not initialised"
+    log(msg)
+    return jsonify({"ok": True, "msg": msg})
+
+
+@app.route("/api/leds/off")
+def api_leds_off():
+    if _leds:
+        _leds.off()
+    return jsonify({"ok": True})
+
+
 @app.route("/api/inputs")
 def api_inputs():
     states = _controller.raw_states() if _controller else {
@@ -232,7 +252,7 @@ def api_cmd():
     d = request.get_json(force=True, silent=True) or {}
     cmd = d.get("cmd", "")
     if cmd:
-        out = run_command(cmd, _player, _cfg, _controller)
+        out = run_command(cmd, _player, _cfg, _controller, _leds)
         log(out)
     return jsonify({"ok": True})
 
@@ -389,9 +409,9 @@ def static_files(path):
 
 
 # ── Entry point ──────────────────────────────────────────────────────────────
-def start_web(player, cfg, controller, port=None):
-    global _player, _cfg, _controller
-    _player, _cfg, _controller = player, cfg, controller
+def start_web(player, cfg, controller, leds=None, port=None):
+    global _player, _cfg, _controller, _leds
+    _player, _cfg, _controller, _leds = player, cfg, controller, leds
     port = port or hwconfig.WEB_PORT
     logbus.add_sink(_sse_send)          # fan logged events out to the browser console
 
