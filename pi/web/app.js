@@ -134,16 +134,54 @@ function renderFiles() {
         if (f.bits !== undefined) meta.push(`${f.bits}-bit`);
         if (f.sr   !== undefined) meta.push(`${(f.sr / 1000).toFixed(1)}kHz`);
         if (f.dur  !== undefined) meta.push(fmtDur(f.dur));
-        return `<div class="file-row">
+        const esc = f.name.replace(/'/g, "\\'");
+        return `<div class="file-row" data-file="${f.name}">
           <div class="file-info">
             <span class="file-name">${f.name}</span>
             ${meta.length ? `<span class="file-meta">${meta.join(' · ')}</span>` : ''}
           </div>
           <span class="file-size">${fmtSize(f.size)}</span>
-          <button class="btn btn-danger" onclick="deleteFile('${f.name}')">Del</button>
+          <button class="btn btn-secondary" onclick="startRename('${esc}')" title="Rename">✎</button>
+          <button class="btn btn-danger" onclick="deleteFile('${esc}')">Del</button>
         </div>`;
       }).join('')
     : '<div class="empty">No .wav files in /audio/ yet</div>';
+}
+
+function startRename(name) {
+  const row = document.querySelector(`[data-file="${CSS.escape(name)}"]`);
+  if (!row) return;
+  const base = name.replace(/\.wav$/i, '');
+  const esc  = name.replace(/'/g, "\\'");
+  row.innerHTML = `
+    <div class="file-info" style="flex:1;display:flex;align-items:center;gap:6px">
+      <input id="renameInput" type="text" value="${base}"
+             style="flex:1;background:#1e1e2e;color:#cdd6f4;border:1px solid #89b4fa;
+                    border-radius:4px;padding:3px 7px;font-size:.9em"
+             onkeydown="if(event.key==='Enter')confirmRename('${esc}');
+                        if(event.key==='Escape')renderFiles()">
+      <span style="color:#6c7086;font-size:.85em">.wav</span>
+    </div>
+    <button class="btn btn-primary"    style="padding:4px 10px" onclick="confirmRename('${esc}')">✓</button>
+    <button class="btn btn-secondary"  style="padding:4px 10px" onclick="renderFiles()">✕</button>`;
+  const inp = document.getElementById('renameInput');
+  inp.focus(); inp.select();
+}
+
+async function confirmRename(oldName) {
+  const inp = document.getElementById('renameInput');
+  if (!inp) return;
+  let newName = inp.value.trim();
+  if (!newName) return;
+  if (!newName.toLowerCase().endsWith('.wav')) newName += '.wav';
+  if (newName === oldName) { renderFiles(); return; }
+  const r = await fetch('/api/files/rename', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({old: oldName, new: newName})
+  });
+  const d = await r.json().catch(() => ({ok: false}));
+  if (d.ok) { toast('Renamed to ' + d.new, 'ok'); loadFiles(); }
+  else toast(d.msg || 'Rename failed', 'err');
 }
 
 function fmtSize(b) { return b>=1048576 ? (b/1048576).toFixed(1)+'M' : (b/1024).toFixed(0)+'K'; }
@@ -158,7 +196,11 @@ async function deleteFile(name) {
 
 // ── Audio conversion + upload ──────────────────────────────────────────────────
 
-const TARGET_RATE = 22050;
+function getTargetRate(decodedRate) {
+  const el = document.getElementById('targetRate');
+  const v = el ? parseInt(el.value) : 48000;
+  return v || decodedRate;   // 0 = "No resample" — use whatever the browser decoded to
+}
 
 function sanitizeName(name) {
   return name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_\-]/g, '_') + '.wav';
@@ -194,8 +236,9 @@ async function convertToWav(file) {
   const decoded  = await ctx.decodeAudioData(arrayBuf);
   await ctx.close();
 
-  const frames   = Math.ceil(decoded.duration * TARGET_RATE);
-  const offline  = new OfflineAudioContext(1, frames, TARGET_RATE);
+  const rate     = getTargetRate(decoded.sampleRate);
+  const frames   = Math.ceil(decoded.duration * rate);
+  const offline  = new OfflineAudioContext(1, frames, rate);
   const src      = offline.createBufferSource();
   src.buffer     = decoded;
   src.connect(offline.destination);  // browser auto-downmixes stereo→mono
@@ -207,7 +250,7 @@ async function convertToWav(file) {
   for (let i = 0; i < float32.length; i++)
     int16[i] = Math.max(-32768, Math.min(32767, Math.round(float32[i] * 32767)));
 
-  return encodeWav(int16, TARGET_RATE);
+  return encodeWav(int16, rate);
 }
 
 function uploadWavBuffer(wavBuf, name, onProgress) {

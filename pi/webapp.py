@@ -255,6 +255,38 @@ def api_files():
     return jsonify(out)
 
 
+@app.route("/api/files/rename", methods=["POST"])
+def api_files_rename():
+    d = request.get_json(force=True, silent=True) or {}
+    old_name = os.path.basename((d.get("old") or "").strip())
+    new_name = os.path.basename((d.get("new") or "").strip())
+    if not old_name or not new_name:
+        return ("", 400)
+    if not new_name.lower().endswith(".wav"):
+        new_name += ".wav"
+    if new_name == old_name:
+        return jsonify({"ok": True, "new": new_name})
+    old_path = os.path.join(hwconfig.AUDIO_DIR, old_name)
+    new_path = os.path.join(hwconfig.AUDIO_DIR, new_name)
+    if not os.path.exists(old_path):
+        return jsonify({"ok": False, "msg": "File not found"}), 404
+    if os.path.exists(new_path):
+        return jsonify({"ok": False, "msg": "A file with that name already exists"}), 409
+    try:
+        os.rename(old_path, new_path)
+    except OSError as e:
+        return jsonify({"ok": False, "msg": str(e)}), 500
+    updated = False
+    for i in range(hwconfig.NUM_BUTTONS):
+        if _cfg.button_files[i] == old_name:
+            _cfg.button_files[i] = new_name
+            updated = True
+    if updated:
+        _cfg.save()
+    log("Renamed: %s → %s" % (old_name, new_name))
+    return jsonify({"ok": True, "new": new_name})
+
+
 @app.route("/api/files", methods=["DELETE"])
 def api_files_delete():
     name = request.args.get("name")

@@ -67,9 +67,19 @@
   </div>
   <div class="card">
     <div class="card-title">Upload Audio</div>
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+      <span style="font-size:.85em;color:#888">Sample rate</span>
+      <select id="targetRate" style="background:#1e1e2e;color:#cdd6f4;border:1px solid #313244;border-radius:6px;padding:4px 8px;font-size:.85em">
+        <option value="48000">48 kHz</option>
+        <option value="44100">44.1 kHz</option>
+        <option value="22050">22 kHz</option>
+        <option value="0">No resample</option>
+      </select>
+      <span style="font-size:.8em;color:#6c7086">· mono · 16-bit WAV</span>
+    </div>
     <div class="upload-zone" id="dropZone" onclick="document.getElementById('filePicker').click()">
       Drop audio files here — or tap to browse<br>
-      <span style="font-size:.8em;color:#666">WAV · AIFF · MP3 · FLAC · M4A — converted to 22kHz mono 16-bit on upload</span>
+      <span style="font-size:.8em;color:#666">WAV · AIFF · MP3 · FLAC · M4A</span>
       <input type="file" id="filePicker" accept="audio/*" multiple hidden
              onchange="queueFiles(this.files)">
     </div>
