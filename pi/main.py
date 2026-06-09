@@ -73,6 +73,8 @@ def main():
     else:
         signal.pause()
 
+    import act_led
+    act_led.restore()
     print("\nShutting down.")
 
 

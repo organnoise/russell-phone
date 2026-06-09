@@ -27,6 +27,8 @@ class Config:
         self.button_files = ["track%d.wav" % (i + 1) for i in range(hwconfig.NUM_BUTTONS)]
         self.button_gain  = [1.0] * hwconfig.NUM_BUTTONS
         self.button_loop  = [True] * hwconfig.NUM_BUTTONS
+        self.led_playback_color = [220, 100,  0]   # warm amber
+        self.led_cancel_color   = [200,  15,  0]   # red
 
     # ── Load / save ──────────────────────────────────────────────────────────
     def load(self):
@@ -43,6 +45,8 @@ class Config:
         self.start_delay = int(s.get("startDelay", self.start_delay))
         self.fade_in_ms  = float(s.get("fadeInMs", self.fade_in_ms))
         self.fade_out_ms = float(s.get("fadeOutMs", self.fade_out_ms))
+        self.led_playback_color = s.get("ledPlaybackColor", self.led_playback_color)
+        self.led_cancel_color   = s.get("ledCancelColor",   self.led_cancel_color)
 
         buttons = doc.get("buttons", [])
         for i in range(min(hwconfig.NUM_BUTTONS, len(buttons))):
@@ -61,8 +65,10 @@ class Config:
                 "masterGain": self.master_gain,
                 "testGain":   self.test_gain,
                 "startDelay": self.start_delay,
-                "fadeInMs":   self.fade_in_ms,
-                "fadeOutMs":  self.fade_out_ms,
+                "fadeInMs":         self.fade_in_ms,
+                "fadeOutMs":        self.fade_out_ms,
+                "ledPlaybackColor": self.led_playback_color,
+                "ledCancelColor":   self.led_cancel_color,
             },
             "buttons": [
                 {"file": self.button_files[i],

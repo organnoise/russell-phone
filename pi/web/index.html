@@ -163,6 +163,21 @@
     </div>
   </div>
   <div class="card" style="margin-top:14px">
+    <div class="card-title">LED Colors</div>
+    <div class="setting-row">
+      <span class="setting-label">Playback</span>
+      <input type="color" id="ledPlaybackColor" value="#dc6400"
+             oninput="onLedColor()" onchange="onLedColor(true)">
+      <span class="setting-val" style="font-size:.8em;color:#6c7086">Buttons 1–5</span>
+    </div>
+    <div class="setting-row">
+      <span class="setting-label">Cancel</span>
+      <input type="color" id="ledCancelColor" value="#c80f00"
+             oninput="onLedColor()" onchange="onLedColor(true)">
+      <span class="setting-val" style="font-size:.8em;color:#6c7086">Stop button</span>
+    </div>
+  </div>
+  <div class="card" style="margin-top:14px">
     <div class="card-title">GPIO Inputs</div>
     <div id="inputGrid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0 4px">
       <div class="inp-pill" id="inp-btn-0"><span class="inp-led"></span>Button 1</div>

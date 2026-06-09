@@ -50,7 +50,7 @@ WEB_PORT  = int(os.environ.get("MILLPHONE_WEB_PORT", "80"))
 # Library: pip3 install adafruit-circuitpython-neopixel-spi adafruit-blinka
 PIN_LEDS       = 10     # BCM 10 = SPI0 MOSI = physical pin 19
 NUM_LEDS       = 6      # 5 buttons + 1 hook indicator
-LED_BRIGHTNESS = 0.4    # 0.0–1.0; start moderate — WS2812 at full brightness draws ~60mA each
+LED_BRIGHTNESS = 0.25   # ~19% max effective brightness — conservative current draw (~15mA/LED max)
 
 # ── Audio ────────────────────────────────────────────────────────────────────
 # Mixer output format. The music streamer resamples each file to this on the fly,

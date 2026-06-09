@@ -140,11 +140,22 @@ def api_config_buttons():
 
 
 # ── Settings ─────────────────────────────────────────────────────────────────
+def _rgb_to_hex(rgb):
+    return "#%02x%02x%02x" % tuple(int(c) for c in rgb)
+
+
+def _hex_to_rgb(h):
+    h = h.lstrip("#")
+    return [int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)]
+
+
 @app.route("/api/settings")
 def api_settings_get():
     return jsonify({"masterGain": _cfg.master_gain, "testGain": _cfg.test_gain,
                     "startDelay": _cfg.start_delay,
-                    "fadeInMs": _cfg.fade_in_ms, "fadeOutMs": _cfg.fade_out_ms})
+                    "fadeInMs": _cfg.fade_in_ms, "fadeOutMs": _cfg.fade_out_ms,
+                    "ledPlaybackColor": _rgb_to_hex(_cfg.led_playback_color),
+                    "ledCancelColor":   _rgb_to_hex(_cfg.led_cancel_color)})
 
 
 @app.route("/api/settings", methods=["POST"])
@@ -218,6 +229,18 @@ def api_test_status():
     pos_bytes = int(st["pos_s"] * byte_rate) + 44 if byte_rate else 0
     return jsonify({"playing": st["playing"], "pos": pos_bytes,
                     "size": size, "byteRate": byte_rate})
+
+
+@app.route("/api/leds/colors", methods=["POST"])
+def api_leds_colors():
+    d = request.get_json(force=True, silent=True) or {}
+    if "playback" in d:
+        _cfg.led_playback_color = _hex_to_rgb(d["playback"])
+    if "cancel" in d:
+        _cfg.led_cancel_color = _hex_to_rgb(d["cancel"])
+    if d.get("save"):
+        _cfg.save()
+    return jsonify({"ok": True})
 
 
 @app.route("/api/leds/test")

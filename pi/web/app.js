@@ -510,6 +510,22 @@ function formatTime(bytes, byteRate) {
   return `${m}:${s.toString().padStart(2,'0')}`;
 }
 
+// ── LED colors ────────────────────────────────────────────────────────────────
+let ledColorDebounce;
+function onLedColor(save = false) {
+  clearTimeout(ledColorDebounce);
+  ledColorDebounce = setTimeout(() => {
+    fetch('/api/leds/colors', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        playback: document.getElementById('ledPlaybackColor').value,
+        cancel:   document.getElementById('ledCancelColor').value,
+        save:     save,
+      })
+    });
+  }, save ? 0 : 60);
+}
+
 // ── LED test ──────────────────────────────────────────────────────────────────
 async function testLed() {
   const n = document.getElementById('ledTestSelect')?.value ?? 0;
@@ -562,6 +578,8 @@ async function loadSettings() {
     const fo = document.getElementById('fadeOutMs');
     fo.value = s.fadeOutMs;
     document.getElementById('fadeOutVal').textContent = s.fadeOutMs + 'ms';
+    if (s.ledPlaybackColor) document.getElementById('ledPlaybackColor').value = s.ledPlaybackColor;
+    if (s.ledCancelColor)   document.getElementById('ledCancelColor').value   = s.ledCancelColor;
   } catch { toast('Could not load settings', 'err'); }
 }
 
@@ -736,6 +754,8 @@ async function loadAll() {
     document.getElementById('fadeInVal').textContent = sets.fadeInMs + 'ms';
     document.getElementById('fadeOutMs').value = sets.fadeOutMs;
     document.getElementById('fadeOutVal').textContent = sets.fadeOutMs + 'ms';
+    if (sets.ledPlaybackColor) document.getElementById('ledPlaybackColor').value = sets.ledPlaybackColor;
+    if (sets.ledCancelColor)   document.getElementById('ledCancelColor').value   = sets.ledCancelColor;
 
     renderButtons();
     renderFiles();
