@@ -1,26 +1,25 @@
-"""LED controller: WS2812 chain via SPI MOSI for playback buttons,
-plus a standard red LED on BCM12 (hardware PWM) for the cancel button.
+"""Standard LED controller via GPIO PWM.
 
 Physical layout:
-  Cancel LED  → BCM 12 (physical pin 32), standard red LED + 470 Ω resistor
-  LEDs 0–4    → WS2812 chain on SPI MOSI, playback buttons 0–4
+  Cancel LED      → BCM PIN_CANCEL_LED (physical pin 36), red LED
+  Button LEDs 0–4 → BCM BUTTON_LED_PINS (physical pins 7/29/31/38/40), orange LEDs
 
 Behaviour:
   No button toggled:
     Cancel LED off.
-    Playback LEDs dim amber with sine wave sweeping left→right.
+    Button LEDs dim with sine wave sweeping left→right.
 
   Button toggled, handset down:
-    Cancel LED solid dim red.
+    Cancel LED solid dim.
     Selected button LED bright.
-    Other playback LEDs static dim (no wave).
+    Other button LEDs static dim.
 
   Button toggled, handset up (audio playing):
-    Cancel LED pulsing red.
+    Cancel LED pulsing.
     Selected button LED bright.
-    Other playback LEDs static dim.
+    Other button LEDs static dim.
 
-Playback LED color is user-configurable via web UI.
+Global brightness is user-configurable via web UI (stored in config as led_brightness).
 """
 import math
 import threading
@@ -29,56 +28,39 @@ import time
 import act_led
 import hwconfig
 
-COL_OFF = (0, 0, 0)
+WAVE_PERIOD_S    = 3.0
+PULSE_PERIOD_S   = 1.4
+POLL_INTERVAL_S  = 0.05
 
-WAVE_PERIOD_S    = 3.0   # seconds for wave peak to travel across all 5 LEDs
-PULSE_PERIOD_S   = 1.4   # seconds for cancel LED pulse cycle
-POLL_INTERVAL_S  = 0.05  # 50ms → ~20 fps
-
-PLAYBACK_DIM     = 0.10  # non-selected playback LEDs
-PLAYBACK_BRIGHT  = 0.75  # selected / active button
-WAVE_BASE        = 0.10  # wave trough
-WAVE_PEAK        = 0.38  # wave crest
-CANCEL_DIM       = 0.22  # cancel LED solid, handset down
-CANCEL_PULSE_MIN = 0.12  # cancel LED pulse trough
-CANCEL_PULSE_MAX = 0.58  # cancel LED pulse peak
-
-
-def _scale(color, factor):
-    f = max(0.0, min(1.0, factor))
-    return tuple(int(c * f) for c in color)
+PLAYBACK_DIM     = 0.08
+PLAYBACK_BRIGHT  = 1.0
+WAVE_BASE        = 0.06
+WAVE_PEAK        = 0.30
+CANCEL_DIM       = 0.20
+CANCEL_PULSE_MIN = 0.10
+CANCEL_PULSE_MAX = 0.55
 
 
 class LedController:
     def __init__(self):
-        self._px           = None
-        self._cancel_led   = None
-        self._lock         = threading.Lock()
-        self._player       = None
-        self._controller   = None
-        self.available     = False
+        self._btn_leds   = []
+        self._cancel_led = None
+        self._player     = None
+        self._controller = None
+        self.available   = False
 
     def setup(self):
         import logbus
-
-        # WS2812 chain (5 playback LEDs via SPI)
         try:
-            import board, busio, neopixel_spi
-            spi = busio.SPI(board.SCLK, MOSI=board.MOSI)
-            self._px = neopixel_spi.NeoPixel_SPI(
-                spi, hwconfig.NUM_LEDS,
-                brightness=hwconfig.LED_BRIGHTNESS,
-                auto_write=False,
-                pixel_order=neopixel_spi.RGB,
-            )
-            self._px.fill(COL_OFF)
-            self._px.show()
+            from gpiozero import PWMLED
+            self._btn_leds = [PWMLED(pin) for pin in hwconfig.BUTTON_LED_PINS]
+            for led in self._btn_leds:
+                led.value = 0
             self.available = True
-            logbus.log("WS2812 LEDs ready: %d pixels on SPI MOSI" % hwconfig.NUM_LEDS)
+            logbus.log("Button LEDs ready on BCM %s" % list(hwconfig.BUTTON_LED_PINS))
         except Exception as e:
-            logbus.log("WS2812 LEDs unavailable: %s" % e)
+            logbus.log("Button LEDs unavailable: %s" % e)
 
-        # Cancel LED: standard red LED, PWM brightness control
         try:
             from gpiozero import PWMLED
             self._cancel_led = PWMLED(hwconfig.PIN_CANCEL_LED)
@@ -114,12 +96,11 @@ class LedController:
         t          = time.monotonic()
         btn_on     = self._controller._btn_on
         handset_up = self._controller.handset_up
-        pb_color   = tuple(self._player.cfg.led_playback_color)
+        brightness = getattr(self._player.cfg, 'led_brightness', 1.0)
 
         selected = next((i for i, on in enumerate(btn_on) if on), -1)
         wave_on  = (selected < 0)
 
-        # Cancel LED (standard red, PWM)
         if self._cancel_led:
             if selected >= 0:
                 if handset_up:
@@ -129,64 +110,47 @@ class LedController:
                     cancel_v = CANCEL_DIM
             else:
                 cancel_v = 0.0
-            self._cancel_led.value = cancel_v
+            self._cancel_led.value = min(1.0, cancel_v * brightness)
 
         if not self.available:
             return
 
-        # WS2812 LEDs 0–4 → playback buttons 0–4
-        colours = [COL_OFF] * hwconfig.NUM_LEDS
-        for i in range(hwconfig.NUM_BUTTONS):
+        n = len(self._btn_leds)
+        for i, led in enumerate(self._btn_leds):
             if i == selected:
-                colours[i] = _scale(pb_color, PLAYBACK_BRIGHT)
+                v = PLAYBACK_BRIGHT
             elif wave_on:
-                phase    = (t / WAVE_PERIOD_S - i / hwconfig.NUM_BUTTONS) % 1.0
-                wave_v   = WAVE_BASE + (WAVE_PEAK - WAVE_BASE) * (0.5 + 0.5 * math.sin(2 * math.pi * phase))
-                colours[i] = _scale(pb_color, wave_v)
+                phase = (t / WAVE_PERIOD_S - i / n) % 1.0
+                v = WAVE_BASE + (WAVE_PEAK - WAVE_BASE) * (0.5 + 0.5 * math.sin(2 * math.pi * phase))
             else:
-                colours[i] = _scale(pb_color, PLAYBACK_DIM)
-
-        with self._lock:
-            for i, c in enumerate(colours):
-                self._px[i] = c
-            self._px.show()
-
-    def _set_one(self, index, colour):
-        """Set WS2812 pixel at chain index 0–4."""
-        if not self.available or not (0 <= index < hwconfig.NUM_LEDS):
-            return
-        with self._lock:
-            self._px[index] = colour
-            self._px.show()
+                v = PLAYBACK_DIM
+            led.value = min(1.0, v * brightness)
 
     def off(self):
         if self._cancel_led:
             self._cancel_led.value = 0
-        if not self.available:
-            return
-        with self._lock:
-            self._px.fill(COL_OFF)
-            self._px.show()
+        for led in self._btn_leds:
+            led.value = 0
 
     def test_pixel(self, index=0):
-        """Test LED by user-visible number.
-        index 0 → cancel LED (red PWM); index 1–5 → WS2812 pixel 0–4."""
+        """index 0 → cancel LED; index 1–5 → button LED 0–4."""
         if index == 0:
             if not self._cancel_led:
                 return "Cancel LED not available (BCM%d)" % hwconfig.PIN_CANCEL_LED
             def _run():
-                for v in [0.8, 0.4, 0.8, 0.0]:
+                for v in [0.8, 0.3, 0.8, 0.0]:
                     self._cancel_led.value = v
                     time.sleep(0.35)
             threading.Thread(target=_run, daemon=True).start()
-            return "Testing cancel LED (red PWM, BCM%d)" % hwconfig.PIN_CANCEL_LED
+            return "Testing cancel LED (BCM%d)" % hwconfig.PIN_CANCEL_LED
         else:
-            px_idx = index - 1
-            if not self.available or not (0 <= px_idx < hwconfig.NUM_LEDS):
+            i = index - 1
+            if not self.available or not (0 <= i < len(self._btn_leds)):
                 return "LED %d not available" % index
+            led = self._btn_leds[i]
             def _run():
-                for colour in [(180, 0, 0), (0, 180, 0), (0, 0, 180), COL_OFF]:
-                    self._set_one(px_idx, colour)
+                for v in [1.0, 0.4, 1.0, 0.0]:
+                    led.value = v
                     time.sleep(0.3)
             threading.Thread(target=_run, daemon=True).start()
-            return "Testing LED %d — WS2812 pixel %d (R→G→B)" % (index, px_idx)
+            return "Testing button LED %d (BCM%d)" % (index, hwconfig.BUTTON_LED_PINS[i])

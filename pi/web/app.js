@@ -510,19 +510,18 @@ function formatTime(bytes, byteRate) {
   return `${m}:${s.toString().padStart(2,'0')}`;
 }
 
-// ── LED colors ────────────────────────────────────────────────────────────────
-let ledColorDebounce;
-function onLedColor(save = false) {
-  clearTimeout(ledColorDebounce);
-  ledColorDebounce = setTimeout(() => {
-    fetch('/api/leds/colors', {
+// ── LED brightness ────────────────────────────────────────────────────────────
+let ledBrightnessDebounce;
+function onLedBrightness() {
+  const val = parseFloat(document.getElementById('ledBrightness').value);
+  document.getElementById('ledBrightnessVal').textContent = Math.round(val * 100) + '%';
+  clearTimeout(ledBrightnessDebounce);
+  ledBrightnessDebounce = setTimeout(() => {
+    fetch('/api/settings', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        playback: document.getElementById('ledPlaybackColor').value,
-        save:     save,
-      })
+      body: JSON.stringify({ledBrightness: val})
     });
-  }, save ? 0 : 60);
+  }, 80);
 }
 
 // ── LED test ──────────────────────────────────────────────────────────────────
@@ -577,7 +576,10 @@ async function loadSettings() {
     const fo = document.getElementById('fadeOutMs');
     fo.value = s.fadeOutMs;
     document.getElementById('fadeOutVal').textContent = s.fadeOutMs + 'ms';
-    if (s.ledPlaybackColor) document.getElementById('ledPlaybackColor').value = s.ledPlaybackColor;
+    if (s.ledBrightness != null) {
+      document.getElementById('ledBrightness').value = s.ledBrightness;
+      document.getElementById('ledBrightnessVal').textContent = Math.round(s.ledBrightness * 100) + '%';
+    }
   } catch { toast('Could not load settings', 'err'); }
 }
 
@@ -752,7 +754,10 @@ async function loadAll() {
     document.getElementById('fadeInVal').textContent = sets.fadeInMs + 'ms';
     document.getElementById('fadeOutMs').value = sets.fadeOutMs;
     document.getElementById('fadeOutVal').textContent = sets.fadeOutMs + 'ms';
-    if (sets.ledPlaybackColor) document.getElementById('ledPlaybackColor').value = sets.ledPlaybackColor;
+    if (sets.ledBrightness != null) {
+      document.getElementById('ledBrightness').value = sets.ledBrightness;
+      document.getElementById('ledBrightnessVal').textContent = Math.round(sets.ledBrightness * 100) + '%';
+    }
 
     renderButtons();
     renderFiles();

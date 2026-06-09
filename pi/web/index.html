@@ -163,16 +163,12 @@
     </div>
   </div>
   <div class="card" style="margin-top:14px">
-    <div class="card-title">LED Colors</div>
+    <div class="card-title">LED Brightness</div>
     <div class="setting-row">
-      <span class="setting-label">Playback</span>
-      <input type="color" id="ledPlaybackColor" value="#dc6400"
-             oninput="onLedColor()" onchange="onLedColor(true)">
-      <span class="setting-val" style="font-size:.8em;color:#6c7086">RGB LEDs 2–6</span>
-    </div>
-    <div class="setting-row" style="opacity:0.45">
-      <span class="setting-label">Cancel</span>
-      <span style="font-size:.82em;color:#6c7086;padding:6px 0">Fixed red LED (hardware)</span>
+      <span class="setting-label">Brightness</span>
+      <input type="range" id="ledBrightness" min="0" max="1" step="0.01" value="1"
+             oninput="onLedBrightness()">
+      <span class="setting-val" id="ledBrightnessVal">100%</span>
     </div>
   </div>
   <div class="card" style="margin-top:14px">

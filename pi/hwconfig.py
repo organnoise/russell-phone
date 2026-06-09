@@ -45,13 +45,9 @@ HOSTNAME  = "themillphone"
 # a normal user, set MILLPHONE_WEB_PORT=8080 in the environment.
 WEB_PORT  = int(os.environ.get("MILLPHONE_WEB_PORT", "80"))
 
-# ── NeoPixel LEDs (WS2812) via SPI MOSI ─────────────────────────────────────
-# Requires SPI enabled: sudo raspi-config → Interface Options → SPI → Enable
-# Library: pip3 install adafruit-circuitpython-neopixel-spi adafruit-blinka
-PIN_LEDS       = 10     # BCM 10 = SPI0 MOSI = physical pin 19
-PIN_CANCEL_LED = 16     # BCM 16, physical pin 36 — standard red LED, cancel button
-NUM_LEDS       = 5      # WS2812 chain: one per playback button (0–4)
-LED_BRIGHTNESS = 0.25   # ~19% max effective brightness — conservative current draw (~15mA/LED max)
+# ── LEDs (standard, GPIO PWM) ────────────────────────────────────────────────
+PIN_CANCEL_LED   = 16              # BCM 16, physical pin 36 — red LED, cancel button
+BUTTON_LED_PINS  = [4, 5, 6, 20, 21]  # BCM pins, physical pins 7/29/31/38/40 — one per button
 
 # ── Audio ────────────────────────────────────────────────────────────────────
 # Mixer output format. The music streamer resamples each file to this on the fly,
