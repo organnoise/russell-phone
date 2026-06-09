@@ -154,8 +154,7 @@ def api_settings_get():
     return jsonify({"masterGain": _cfg.master_gain, "testGain": _cfg.test_gain,
                     "startDelay": _cfg.start_delay,
                     "fadeInMs": _cfg.fade_in_ms, "fadeOutMs": _cfg.fade_out_ms,
-                    "ledPlaybackColor": _rgb_to_hex(_cfg.led_playback_color),
-                    "ledCancelColor":   _rgb_to_hex(_cfg.led_cancel_color)})
+                    "ledPlaybackColor": _rgb_to_hex(_cfg.led_playback_color)})
 
 
 @app.route("/api/settings", methods=["POST"])

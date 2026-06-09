@@ -168,13 +168,11 @@
       <span class="setting-label">Playback</span>
       <input type="color" id="ledPlaybackColor" value="#dc6400"
              oninput="onLedColor()" onchange="onLedColor(true)">
-      <span class="setting-val" style="font-size:.8em;color:#6c7086">Buttons 1–5</span>
+      <span class="setting-val" style="font-size:.8em;color:#6c7086">RGB LEDs 2–6</span>
     </div>
-    <div class="setting-row">
+    <div class="setting-row" style="opacity:0.45">
       <span class="setting-label">Cancel</span>
-      <input type="color" id="ledCancelColor" value="#c80f00"
-             oninput="onLedColor()" onchange="onLedColor(true)">
-      <span class="setting-val" style="font-size:.8em;color:#6c7086">Stop button</span>
+      <span style="font-size:.82em;color:#6c7086;padding:6px 0">Fixed red LED (hardware)</span>
     </div>
   </div>
   <div class="card" style="margin-top:14px">
@@ -191,12 +189,12 @@
     <p class="setting-hint" style="margin-top:4px">Live GPIO state · updates every 200 ms.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
       <select id="ledTestSelect" style="background:#1e1e2e;color:#cdd6f4;border:1px solid #313244;border-radius:6px;padding:4px 8px;font-size:.85em">
-        <option value="0">LED 0 (Btn 1)</option>
-        <option value="1">LED 1 (Btn 2)</option>
-        <option value="2">LED 2 (Btn 3)</option>
-        <option value="3">LED 3 (Btn 4)</option>
-        <option value="4">LED 4 (Btn 5)</option>
-        <option value="5">LED 5 (Hook)</option>
+        <option value="0">LED 1 (Cancel — red PWM)</option>
+        <option value="1">LED 2 (Btn 1 — RGB)</option>
+        <option value="2">LED 3 (Btn 2 — RGB)</option>
+        <option value="3">LED 4 (Btn 3 — RGB)</option>
+        <option value="4">LED 5 (Btn 4 — RGB)</option>
+        <option value="5">LED 6 (Btn 5 — RGB)</option>
       </select>
       <button class="btn btn-secondary" onclick="testLed()">Test LED</button>
       <button class="btn btn-secondary" onclick="fetch('/api/leds/off')">All Off</button>

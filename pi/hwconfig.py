@@ -49,7 +49,8 @@ WEB_PORT  = int(os.environ.get("MILLPHONE_WEB_PORT", "80"))
 # Requires SPI enabled: sudo raspi-config → Interface Options → SPI → Enable
 # Library: pip3 install adafruit-circuitpython-neopixel-spi adafruit-blinka
 PIN_LEDS       = 10     # BCM 10 = SPI0 MOSI = physical pin 19
-NUM_LEDS       = 6      # 5 buttons + 1 hook indicator
+PIN_CANCEL_LED = 12     # BCM 12 = hardware PWM0, physical pin 32 — standard red LED, cancel button
+NUM_LEDS       = 5      # WS2812 chain: one per playback button (0–4)
 LED_BRIGHTNESS = 0.25   # ~19% max effective brightness — conservative current draw (~15mA/LED max)
 
 # ── Audio ────────────────────────────────────────────────────────────────────
