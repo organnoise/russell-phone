@@ -35,8 +35,8 @@ POLL_INTERVAL_S  = 0.05
 
 PLAYBACK_DIM     = 0.08
 PLAYBACK_BRIGHT  = 1.0
-WAVE_BASE        = 0.06
-WAVE_PEAK        = 0.30
+WAVE_BASE        = 0.12
+WAVE_PEAK        = 0.38
 CANCEL_DIM       = 0.20
 CANCEL_PULSE_MIN = 0.10
 CANCEL_PULSE_MAX = 0.55
@@ -47,10 +47,16 @@ CANCEL_PULSE_MAX = 0.55
 LERP_UP   = 0.45
 LERP_DOWN = 0.25
 
+GAMMA = 2.2   # perceptual correction — makes low-brightness steps appear uniform
+
 
 def _lerp(cur, target):
     alpha = LERP_UP if target > cur else LERP_DOWN
     return cur + (target - cur) * alpha
+
+
+def _gamma(v):
+    return pow(max(0.0, min(1.0, v)), GAMMA)
 
 
 class LedController:
@@ -131,7 +137,7 @@ class LedController:
 
         self._cancel_cur = _lerp(self._cancel_cur, cancel_t)
         if self._cancel_led:
-            self._cancel_led.value = min(1.0, self._cancel_cur * brightness)
+            self._cancel_led.value = _gamma(self._cancel_cur * brightness)
 
         if not self.available:
             return
@@ -148,7 +154,7 @@ class LedController:
                 btn_t = PLAYBACK_DIM
 
             self._btn_cur[i] = _lerp(self._btn_cur[i], btn_t)
-            led.value = min(1.0, self._btn_cur[i] * brightness)
+            led.value = _gamma(self._btn_cur[i] * brightness)
 
     def shutdown_blink(self):
         self._shutdown_mode = True
