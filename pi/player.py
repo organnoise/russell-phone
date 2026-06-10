@@ -191,6 +191,7 @@ class AudioPlayer:
                     if not fn:
                         return
                     path = os.path.join(hwconfig.AUDIO_DIR, fn)
+                    analytics.on_play_end()  # close out previous play if switching tracks mid-session
                     if self._start_path(path, self._effective_volume(idx),
                                         self.cfg.button_loop[idx], self.cfg.fade_in_ms):
                         self.active_button = idx
