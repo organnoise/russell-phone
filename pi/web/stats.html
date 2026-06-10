@@ -171,7 +171,7 @@ let _sortKey    = 'start_time';
 let _sortDir    = 'desc';
 let _expanded   = new Set();  // session IDs currently expanded
 
-const _localTzName = Intl.DateTimeFormat('en', {timeZoneName:'short'}).formatToParts(new Date()).find(p => p.type === 'timeZoneName').value;
+const _localTzName = 'ET';
 const _offsetH     = -new Date().getTimezoneOffset() / 60;  // hours ahead of UTC
 
 function fmt(s) {
