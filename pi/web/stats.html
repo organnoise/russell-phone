@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Mill Phone — Analytics</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#12121e;color:#e0e0e0;min-height:100vh;padding-bottom:40px}
+
+header{background:#1a1a2e;padding:14px 20px;display:flex;align-items:center;gap:12px;border-bottom:2px solid #0f3460}
+header h1{font-size:1.1em;letter-spacing:.05em;flex:1}
+.date-range{font-size:.76em;color:#555}
+header a{color:#888;font-size:.82em;text-decoration:none;flex-shrink:0}
+header a:hover{color:#e0e0e0}
+
+nav{display:flex;background:#1a1a2e}
+nav button{flex:1;padding:11px 0;background:none;border:none;border-bottom:2px solid transparent;color:#888;cursor:pointer;font-size:.82em;letter-spacing:.05em;text-transform:uppercase}
+nav button.active{color:#fff;border-bottom-color:#e94560}
+
+.page{display:none;padding:16px;max-width:760px;margin:0 auto}
+.page.active{display:block}
+
+.card{background:#1a1a2e;border-radius:8px;padding:16px;margin-bottom:14px}
+.card-title{font-size:.72em;text-transform:uppercase;letter-spacing:.1em;color:#666;margin-bottom:14px}
+
+.summary-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-bottom:16px}
+.stat-card{background:#1a1a2e;border-radius:8px;padding:14px 16px}
+.stat-val{font-size:1.7em;font-weight:700;color:#e94560;line-height:1.1;word-break:break-word}
+.stat-label{font-size:.7em;color:#666;margin-top:5px;text-transform:uppercase;letter-spacing:.08em}
+
+.chart-wrap{position:relative;height:220px}
+
+table{width:100%;border-collapse:collapse;font-size:.85em}
+th{text-align:left;padding:8px 10px;color:#666;font-size:.75em;text-transform:uppercase;letter-spacing:.07em;border-bottom:1px solid #2a2a3e}
+td{padding:8px 10px;border-bottom:1px solid #1e1e2e;vertical-align:top}
+tr:last-child td{border-bottom:none}
+tr.expandable{cursor:pointer}
+tr.expandable:hover td{background:rgba(255,255,255,.02)}
+.sub-plays{display:none;background:#14142a}
+.sub-plays td{padding:5px 10px 5px 28px;font-size:.82em;color:#aaa;border-bottom:1px solid #1a1a2e}
+.toggle-btn{background:none;border:none;color:#555;cursor:pointer;padding:0 4px;font-size:.8em}
+
+.btn{padding:7px 16px;border:none;border-radius:5px;cursor:pointer;font-size:.85em;font-weight:600;text-decoration:none;display:inline-block}
+.btn-secondary{background:#0f3460;color:#e0e0e0}
+.btn:hover{opacity:.85}
+.empty{color:#555;font-size:.88em;padding:24px 0;text-align:center}
+.pill{display:inline-block;padding:1px 7px;border-radius:10px;font-size:.75em;background:#1e2d5a;color:#4fc3f7}
+.pill.done{background:#1e3a2a;color:#a6e3a1}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>&#9743; Analytics</h1>
+  <span id="dateRange" class="date-range"></span>
+  <a href="/">&#8592; Back</a>
+</header>
+
+<nav>
+  <button class="active" onclick="goPage(this,'overview')">Overview</button>
+  <button onclick="goPage(this,'files')">Files</button>
+  <button onclick="goPage(this,'timeline')">Timeline</button>
+  <button onclick="goPage(this,'sessions')">Sessions</button>
+</nav>
+
+<!-- ── OVERVIEW ─────────────────────────────────────────────────────────────── -->
+<div id="page-overview" class="page active">
+  <div class="summary-grid">
+    <div class="stat-card"><div class="stat-val" id="s-sessions">—</div><div class="stat-label">Sessions</div></div>
+    <div class="stat-card"><div class="stat-val" id="s-plays">—</div><div class="stat-label">Total Plays</div></div>
+    <div class="stat-card"><div class="stat-val" id="s-avg-session">—</div><div class="stat-label">Avg Session</div></div>
+    <div class="stat-card"><div class="stat-val" id="s-listen">—</div><div class="stat-label">Total Listen</div></div>
+    <div class="stat-card"><div class="stat-val" id="s-top-file">—</div><div class="stat-label">Most Played</div></div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Plays per Track</div>
+    <div class="chart-wrap"><canvas id="chartPlays"></canvas></div>
+  </div>
+
+  <div style="text-align:right;margin-top:4px">
+    <a href="/api/stats/csv" class="btn btn-secondary" download="millphone_analytics.csv">&#8595; Download CSV</a>
+  </div>
+</div>
+
+<!-- ── FILES ────────────────────────────────────────────────────────────────── -->
+<div id="page-files" class="page">
+  <div class="card">
+    <div class="card-title">Average Listen Duration (seconds)</div>
+    <div class="chart-wrap"><canvas id="chartDuration"></canvas></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Completion Rate (%)</div>
+    <div class="chart-wrap"><canvas id="chartCompletion"></canvas></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Per-Track Summary</div>
+    <table>
+      <thead><tr>
+        <th>Track</th><th>Plays</th><th>Avg Duration</th><th>Completion</th><th>Avg Vol</th>
+      </tr></thead>
+      <tbody id="fileTable"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- ── TIMELINE ──────────────────────────────────────────────────────────────── -->
+<div id="page-timeline" class="page">
+  <div class="card">
+    <div class="card-title">Plays by Hour of Day</div>
+    <div class="chart-wrap"><canvas id="chartHour"></canvas></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Plays by Day</div>
+    <div class="chart-wrap"><canvas id="chartDay"></canvas></div>
+  </div>
+</div>
+
+<!-- ── SESSIONS ──────────────────────────────────────────────────────────────── -->
+<div id="page-sessions" class="page">
+  <div class="card">
+    <div class="card-title">Sessions <span style="color:#555;font-weight:400;font-style:italic;font-size:.95em">(most recent first — click a row to expand plays)</span></div>
+    <table>
+      <thead><tr><th>#</th><th>Start (UTC)</th><th>Duration</th><th>Plays</th></tr></thead>
+      <tbody id="sessionTable"><tr><td colspan="4" class="empty">Loading…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+const ACCENT = '#e94560';
+const BLUE   = '#4fc3f7';
+const GREEN  = '#a6e3a1';
+const GRID   = '#2a2a3e';
+const TEXT   = '#888';
+
+Chart.defaults.color          = TEXT;
+Chart.defaults.borderColor    = GRID;
+Chart.defaults.font.family    = 'system-ui, sans-serif';
+Chart.defaults.font.size      = 12;
+
+let _charts = {};
+
+function fmt(s) {
+  if (s == null || s === '') return '—';
+  s = Math.max(0, Math.round(s));
+  if (s < 60) return s + 's';
+  return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0');
+}
+
+function shortName(fn) {
+  return (fn || '').replace(/\.wav$/i, '').replace(/_/g, ' ');
+}
+
+function pct(v) {
+  return v != null ? (v * 100).toFixed(0) + '%' : '—';
+}
+
+function makeChart(id, type, data, opts) {
+  if (_charts[id]) _charts[id].destroy();
+  const ctx = document.getElementById(id).getContext('2d');
+  _charts[id] = new Chart(ctx, {
+    type,
+    data,
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      ...opts
+    }
+  });
+}
+
+function goPage(btn, id) {
+  document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('page-' + id).classList.add('active');
+}
+
+async function loadAll() {
+  const [sum, plays, tl, sess] = await Promise.all([
+    fetch('/api/stats/summary').then(r => r.json()).catch(() => ({})),
+    fetch('/api/stats/plays').then(r => r.json()).catch(() => []),
+    fetch('/api/stats/timeline').then(r => r.json()).catch(() => ({})),
+    fetch('/api/stats/sessions?limit=200').then(r => r.json()).catch(() => []),
+  ]);
+
+  // ── Overview ──────────────────────────────────────────────────────────────
+  document.getElementById('s-sessions').textContent   = sum.total_sessions ?? '0';
+  document.getElementById('s-plays').textContent      = sum.total_plays ?? '0';
+  document.getElementById('s-avg-session').textContent = fmt(sum.avg_session_s);
+  document.getElementById('s-listen').textContent     = fmt(sum.total_listen_s);
+  document.getElementById('s-top-file').textContent   =
+    sum.most_played_file
+      ? shortName(sum.most_played_file) + '\n(' + (sum.most_played_count||0) + '×)'
+      : '—';
+  if (sum.date_first)
+    document.getElementById('dateRange').textContent =
+      sum.date_first + ' – ' + sum.date_last;
+
+  if (plays.length) {
+    const labels = plays.map(p => shortName(p.filename));
+    makeChart('chartPlays', 'bar', {
+      labels,
+      datasets: [{ label: 'Plays', data: plays.map(p => p.play_count),
+                   backgroundColor: ACCENT, borderRadius: 4 }]
+    }, { scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } });
+  }
+
+  // ── Files ─────────────────────────────────────────────────────────────────
+  if (plays.length) {
+    const labels = plays.map(p => shortName(p.filename));
+    makeChart('chartDuration', 'bar', {
+      labels,
+      datasets: [{ label: 'Avg Duration (s)',
+                   data: plays.map(p => p.avg_duration_s ? +p.avg_duration_s.toFixed(1) : 0),
+                   backgroundColor: BLUE, borderRadius: 4 }]
+    }, { scales: { y: { beginAtZero: true } } });
+
+    makeChart('chartCompletion', 'bar', {
+      labels,
+      datasets: [{ label: 'Completion %',
+                   data: plays.map(p => p.avg_completion ? +(p.avg_completion*100).toFixed(1) : 0),
+                   backgroundColor: GREEN, borderRadius: 4 }]
+    }, { scales: { y: { beginAtZero: true, max: 100 } } });
+  }
+
+  const ft = document.getElementById('fileTable');
+  ft.innerHTML = plays.length ? plays.map(p => `
+    <tr>
+      <td>${p.filename}</td>
+      <td>${p.play_count}</td>
+      <td>${fmt(p.avg_duration_s)}</td>
+      <td>${pct(p.avg_completion)}</td>
+      <td>${p.avg_master_vol != null ? pct(p.avg_master_vol) : '—'}</td>
+    </tr>`).join('')
+    : '<tr><td colspan="5" class="empty">No data yet</td></tr>';
+
+  // ── Timeline ──────────────────────────────────────────────────────────────
+  const hours      = Array.from({length: 24}, (_, h) => h);
+  const hourCounts = hours.map(h => ((tl.by_hour||[]).find(r => r.hour === h) || {count:0}).count);
+  makeChart('chartHour', 'bar', {
+    labels: hours.map(h => h + ':00'),
+    datasets: [{ label: 'Plays', data: hourCounts, backgroundColor: ACCENT, borderRadius: 3 }]
+  }, { scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } });
+
+  const days = tl.by_day || [];
+  makeChart('chartDay', days.length > 1 ? 'line' : 'bar', {
+    labels: days.map(d => d.date),
+    datasets: [{ label: 'Plays', data: days.map(d => d.count),
+                 borderColor: ACCENT, backgroundColor: ACCENT + '33',
+                 fill: true, tension: 0.3, pointRadius: 4,
+                 borderRadius: 4 }]
+  }, { scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } });
+
+  // ── Sessions ──────────────────────────────────────────────────────────────
+  const st = document.getElementById('sessionTable');
+  if (!sess.length) {
+    st.innerHTML = '<tr><td colspan="4" class="empty">No sessions yet</td></tr>';
+    return;
+  }
+  st.innerHTML = sess.map((s, i) => {
+    const dt  = (s.start_time || '').replace('T',' ').substring(0, 16);
+    const playsHtml = (s.plays || []).map(p => `
+      <tr class="sub-plays" id="sub-${i}">
+        <td></td>
+        <td>${p.filename}</td>
+        <td>${fmt(p.duration_s)}</td>
+        <td>${p.completed ? '<span class="pill done">complete</span>' : '<span class="pill">partial</span>'}</td>
+      </tr>`).join('');
+    const hasSubs = s.plays && s.plays.length > 0;
+    return `
+      <tr class="${hasSubs ? 'expandable' : ''}" onclick="${hasSubs ? 'toggleSubs(this,'+i+')' : ''}">
+        <td style="color:#555">${s.id}</td>
+        <td>${dt}</td>
+        <td>${fmt(s.duration_s)}</td>
+        <td>${s.play_count || 0}${hasSubs ? ' <button class="toggle-btn" id="tbtn-'+i+'">&#9654;</button>' : ''}</td>
+      </tr>
+      ${playsHtml}`;
+  }).join('');
+
+  // Hide all sub-play rows initially — they were rendered inline, re-hide them
+  document.querySelectorAll('.sub-plays').forEach(el => el.style.display = 'none');
+}
+
+function toggleSubs(row, i) {
+  const subs = document.querySelectorAll('#sub-' + i);
+  const btn  = document.getElementById('tbtn-' + i);
+  const open = subs[0] && subs[0].style.display !== 'none';
+  subs.forEach(el => el.style.display = open ? 'none' : '');
+  if (btn) btn.innerHTML = open ? '&#9654;' : '&#9660;';
+}
+
+loadAll();
+</script>
+</body>
+</html>

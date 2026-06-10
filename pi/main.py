@@ -11,6 +11,7 @@ import threading
 import time
 
 import act_led
+import analytics
 import hwconfig
 import logbus
 from config_store import Config
@@ -48,6 +49,7 @@ def main():
     leds = None
     try:
         cfg = Config().load()
+        analytics.setup()
         player = AudioPlayer(cfg)
 
         leds = LedController()

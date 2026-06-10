@@ -20,6 +20,7 @@ import wave
 
 import pygame
 
+import analytics
 import hwconfig
 import logbus
 
@@ -194,6 +195,11 @@ class AudioPlayer:
                                         self.cfg.button_loop[idx], self.cfg.fade_in_ms):
                         self.active_button = idx
                         logbus.log("Playing btn%d: %s" % (idx + 1, fn))
+                        analytics.on_play_start(
+                            fn, idx, self.cfg.master_gain,
+                            self.cfg.button_gain[idx] if 0 <= idx < hwconfig.NUM_BUTTONS else 1.0,
+                            self._current_len_s
+                        )
 
             if with_delay and self.cfg.start_delay > 0:
                 self._delay_timer = threading.Timer(self.cfg.start_delay / 1000.0, _go)
@@ -219,6 +225,7 @@ class AudioPlayer:
         """Handset down / stop — SDL-native fade out (sample-level, no stepping)."""
         with self.lock:
             self._cancel_delay()
+            analytics.on_play_end()
             ft_ms = max(1, int(self.cfg.fade_out_ms))
             if pygame.mixer.music.get_busy():
                 pygame.mixer.music.fadeout(ft_ms)
@@ -232,6 +239,7 @@ class AudioPlayer:
     def stop_now(self):
         with self.lock:
             self._cancel_delay()
+            analytics.on_play_end()
             pygame.mixer.music.stop()
             pygame.mixer.stop()                   # stop tone/noise channels too
             self._music_stop0 = False

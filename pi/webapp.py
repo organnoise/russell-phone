@@ -13,6 +13,7 @@ import threading
 
 from flask import Flask, Response, request, send_from_directory, jsonify
 
+import analytics
 import hwconfig
 import logbus
 from player import wav_info
@@ -399,6 +400,50 @@ def api_wifi():
         return jsonify({"ok": True})
 
     return jsonify({"ok": True})
+
+
+# ── Analytics ────────────────────────────────────────────────────────────────
+@app.route("/stats")
+def stats_page():
+    return send_from_directory(hwconfig.WEB_DIR, "stats.html")
+
+
+@app.route("/api/stats/summary")
+def api_stats_summary():
+    return jsonify(analytics.summary())
+
+
+@app.route("/api/stats/plays")
+def api_stats_plays():
+    return jsonify(analytics.plays_by_file())
+
+
+@app.route("/api/stats/timeline")
+def api_stats_timeline():
+    return jsonify(analytics.timeline())
+
+
+@app.route("/api/stats/sessions")
+def api_stats_sessions():
+    limit = int(request.args.get("limit", 200))
+    return jsonify(analytics.sessions_list(limit))
+
+
+@app.route("/api/stats/csv")
+def api_stats_csv():
+    import csv, io
+    rows = analytics.csv_export()
+    if not rows:
+        return Response("No data yet", mimetype="text/plain")
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=rows[0].keys())
+    writer.writeheader()
+    writer.writerows(rows)
+    return Response(
+        out.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=millphone_analytics.csv"}
+    )
 
 
 # ── Static frontend ──────────────────────────────────────────────────────────

@@ -20,6 +20,7 @@ import subprocess
 import time
 from collections import deque
 
+import analytics
 import hwconfig
 import logbus
 
@@ -80,6 +81,7 @@ class HandsetController:
         def handler():
             self._btn_on[idx] = True
             logbus.log("Button %d ON" % (idx + 1))
+            analytics.on_button_event(idx, True, self.handset_up)
             if self.handset_up:
                 self.player.play_button(idx)      # play immediately
             else:
@@ -91,6 +93,7 @@ class HandsetController:
         def handler():
             self._btn_on[idx] = False
             logbus.log("Button %d OFF" % (idx + 1))
+            analytics.on_button_event(idx, False, self.handset_up)
             # If this button's track is currently playing, stop it
             if self.player.active_button == idx:
                 self.player.stop_fade()
@@ -98,6 +101,7 @@ class HandsetController:
 
     def _on_lift(self):
         self.handset_up = True
+        analytics.on_session_start()
         active = self._active_button()
         if active >= 0:
             logbus.log("Handset lifted — playing button %d" % (active + 1))
@@ -108,7 +112,8 @@ class HandsetController:
     def _on_hook_down(self):
         self.handset_up = False
         logbus.log("Handset down")
-        self.player.stop_fade()
+        self.player.stop_fade()  # records play_end before clearing active_button
+        analytics.on_session_end()
         now = time.monotonic()
         self._hangup_times.append(now)
         if (len(self._hangup_times) == _SHUTDOWN_COUNT and
