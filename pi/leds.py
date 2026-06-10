@@ -55,12 +55,7 @@ LERP_DOWN      = 0.25   # ~400ms to 90% — smooth dimming
 WAVE_LERP_UP   = 0.07   # ~1.5s to 90% — slow wave rise  (lerp mode)
 WAVE_LERP_DOWN = 0.05   # ~2.1s to 90% — slow wave fall  (lerp mode)
 
-# Status LED colors (RGB tuples for each system state)
-STATUS_IDLE_BASE  = (0,   0,   4)   # very dim blue trough
-STATUS_IDLE_PEAK  = (0,   0,  18)   # dim blue crest
-STATUS_SELECTED   = (20,  8,   0)   # very dim amber — button selected
-STATUS_PLAYING    = (50,  18,  0)   # dim amber — audio active
-STATUS_LERP       = 0.12            # ~350ms color transition
+STATUS_LERP = 0.12  # fade speed for boot→off transition
 
 
 def _lerp(cur, target):
@@ -207,23 +202,10 @@ class LedController:
     def _render_status(self):
         if self._shutdown_mode:
             return
-        t          = time.monotonic()
-        active     = self._player.active_button >= 0
-        selected   = any(self._controller._btn_on)
-
-        if active:
-            target = list(STATUS_PLAYING)
-        elif selected:
-            target = list(STATUS_SELECTED)
-        else:
-            pulse  = 0.5 + 0.5 * math.sin(2 * math.pi * t / 3.0)
-            target = [
-                STATUS_IDLE_BASE[j] + (STATUS_IDLE_PEAK[j] - STATUS_IDLE_BASE[j]) * pulse
-                for j in range(3)
-            ]
-
+        # LED is only used for boot (orange) and error (red) states — both set
+        # directly. Fade to off for all normal runtime states.
         self._status_cur = [
-            self._status_cur[j] + (target[j] - self._status_cur[j]) * STATUS_LERP
+            self._status_cur[j] + (0 - self._status_cur[j]) * STATUS_LERP
             for j in range(3)
         ]
         self._status_px[0] = tuple(int(c) for c in self._status_cur)

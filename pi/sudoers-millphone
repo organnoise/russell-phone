@@ -6,3 +6,4 @@
 #   sudo cp ~/millphone/sudoers-millphone /etc/sudoers.d/millphone
 #   sudo chmod 440 /etc/sudoers.d/millphone
 phone ALL=(ALL) NOPASSWD: /usr/bin/nmcli
+phone ALL=(ALL) NOPASSWD: /usr/sbin/shutdown

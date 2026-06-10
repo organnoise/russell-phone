@@ -4,10 +4,10 @@ After=network.target sound.target
 
 [Service]
 Type=simple
-User=phone
-WorkingDirectory=/home/phone/millphone
+User=__USER__
+WorkingDirectory=__WORKDIR__
 Environment=SDL_AUDIODRIVER=pulse
-Environment=PULSE_SERVER=unix:/run/user/1000/pulse/native
+Environment=PULSE_SERVER=unix:/run/user/__UID__/pulse/native
 Environment=MILLPHONE_WEB_PORT=80
 ExecStartPre=+/bin/bash -c 'for d in /sys/class/leds/ACT /sys/class/leds/led0; do [ -d "$d" ] && chmod a+w "$d/brightness" "$d/trigger" "$d/delay_on" "$d/delay_off" 2>/dev/null; done; true'
 ExecStartPre=/bin/bash -c 'XDG_RUNTIME_DIR=/run/user/1000 /usr/bin/wpctl set-volume @DEFAULT_AUDIO_SINK@ 1.0 || true'

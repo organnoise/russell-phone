@@ -1,8 +1,18 @@
-# The Mill Phone — Pi build dependencies.
-# On Raspberry Pi OS, prefer the apt packages (see install.sh) — they are
-# prebuilt for the Pi. These pip lines are the fallback / reference versions.
+# The Mill Phone — Pi build Python dependencies.
+#
+# On Raspberry Pi OS, prefer apt for the first four (prebuilt, faster):
+#   sudo apt-get install python3-pygame python3-gpiozero python3-flask python3-numpy
+#
+# The Adafruit packages must be installed via pip (not available via apt):
+#   sudo pip3 install --break-system-packages adafruit-blinka adafruit-circuitpython-neopixel-spi
+#
+# install.sh handles all of this automatically.
+
 pygame>=2.1
 gpiozero>=1.6
 flask>=2.0
-# Optional — only needed for the `tone` / `noise` test generators:
-# numpy>=1.20
+numpy>=1.20
+
+# Status LED (single WS2812 on SPI MOSI — BCM10)
+adafruit-blinka>=8.0
+adafruit-circuitpython-neopixel-spi>=1.0

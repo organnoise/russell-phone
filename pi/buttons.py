@@ -16,8 +16,15 @@ gpiozero Button(pull_up=True):
   when_pressed  = switch closed = pin LOW  = button toggled ON
   when_released = switch opened = pin HIGH = button toggled OFF
 """
+import subprocess
+import time
+from collections import deque
+
 import hwconfig
 import logbus
+
+_SHUTDOWN_COUNT  = 6    # hang-ups needed
+_SHUTDOWN_WINDOW = 5.0  # seconds
 
 
 class HandsetController:
@@ -29,6 +36,8 @@ class HandsetController:
         self._reset = None
         # Logical toggle state for each button (True = ON = currently latched down)
         self._btn_on = [False] * hwconfig.NUM_BUTTONS
+        self._hangup_times = deque(maxlen=_SHUTDOWN_COUNT)
+        self._leds = None
 
     def is_handset_up(self):
         return self.handset_up
@@ -100,6 +109,24 @@ class HandsetController:
         self.handset_up = False
         logbus.log("Handset down")
         self.player.stop_fade()
+        now = time.monotonic()
+        self._hangup_times.append(now)
+        if (len(self._hangup_times) == _SHUTDOWN_COUNT and
+                now - self._hangup_times[0] <= _SHUTDOWN_WINDOW):
+            self._trigger_shutdown()
+
+    def set_leds(self, leds):
+        self._leds = leds
+
+    def _trigger_shutdown(self):
+        logbus.log("Shutdown sequence — powering off in 3s")
+        if self._leds:
+            self._leds.shutdown_blink()
+        import threading
+        def _do():
+            time.sleep(3)
+            subprocess.run(["sudo", "/usr/sbin/shutdown", "-h", "now"])
+        threading.Thread(target=_do, daemon=False, name="shutdown").start()
 
     def _on_reset(self):
         # The reset switch physically unlatches all toggle buttons, so their
