@@ -49,6 +49,12 @@ WEB_PORT  = int(os.environ.get("MILLPHONE_WEB_PORT", "80"))
 PIN_CANCEL_LED   = 16              # BCM 16, physical pin 36 — red LED, cancel button
 BUTTON_LED_PINS  = [4, 5, 6, 20, 21]  # BCM pins, physical pins 7/29/31/38/40 — one per button
 
+# ── Status LED (single WS2812 RGB, SPI MOSI) ─────────────────────────────────
+# Wiring: BCM10 (SPI MOSI, physical pin 19) → 470Ω → DIN, 5V → VCC, GND → GND
+# Requires SPI enabled: sudo raspi-config → Interface Options → SPI → Enable
+# Library: pip3 install adafruit-circuitpython-neopixel-spi adafruit-blinka
+PIN_STATUS_LED = 10
+
 # ── Audio ────────────────────────────────────────────────────────────────────
 # Mixer output format. The music streamer resamples each file to this on the fly,
 # so files of any sample rate (8k / 11k / 22k / 44.1k) play correctly.

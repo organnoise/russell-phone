@@ -55,6 +55,13 @@ LERP_DOWN      = 0.25   # ~400ms to 90% — smooth dimming
 WAVE_LERP_UP   = 0.07   # ~1.5s to 90% — slow wave rise  (lerp mode)
 WAVE_LERP_DOWN = 0.05   # ~2.1s to 90% — slow wave fall  (lerp mode)
 
+# Status LED colors (RGB tuples for each system state)
+STATUS_IDLE_BASE  = (0,   0,  18)   # dim blue trough of idle pulse
+STATUS_IDLE_PEAK  = (0,   0,  70)   # blue crest
+STATUS_SELECTED   = (80,  30,  0)   # dim amber — button selected, handset down
+STATUS_PLAYING    = (220, 80,  0)   # bright amber — audio active
+STATUS_LERP       = 0.12            # ~350ms color transition
+
 
 def _lerp(cur, target):
     alpha = LERP_UP if target > cur else LERP_DOWN
@@ -72,6 +79,9 @@ class LedController:
         self._cancel_cur    = 0.0
         self._btn_cur       = []
         self._btn_wave_dir  = []   # lerp mode: 1=rising, -1=falling per LED
+        self._status_px     = None
+        self._status_cur    = [0.0, 0.0, 0.0]
+        self.status_available = False
 
     def setup(self):
         import logbus
@@ -97,6 +107,20 @@ class LedController:
         except Exception as e:
             logbus.log("Cancel LED unavailable on BCM%d: %s" % (hwconfig.PIN_CANCEL_LED, e))
 
+        try:
+            import board, busio, neopixel_spi
+            spi = busio.SPI(board.SCLK, MOSI=board.MOSI)
+            self._status_px = neopixel_spi.NeoPixel_SPI(
+                spi, 1, brightness=1.0, auto_write=False,
+                pixel_order=neopixel_spi.RGB,
+            )
+            self._status_px[0] = (0, 0, 0)
+            self._status_px.show()
+            self.status_available = True
+            logbus.log("Status LED ready on SPI MOSI (BCM%d)" % hwconfig.PIN_STATUS_LED)
+        except Exception as e:
+            logbus.log("Status LED unavailable: %s" % e)
+
     def set_sources(self, player, controller):
         self._player     = player
         self._controller = controller
@@ -111,6 +135,11 @@ class LedController:
                         act_led.playing()
                     else:
                         act_led.idle()
+                except Exception:
+                    pass
+            if self.status_available and self._player and self._controller:
+                try:
+                    self._render_status()
                 except Exception:
                     pass
             if (self.available or self._cancel_led) and self._player and self._controller:
@@ -175,6 +204,31 @@ class LedController:
 
             led.value = min(1.0, self._btn_cur[i] * brightness)
 
+    def _render_status(self):
+        if self._shutdown_mode:
+            return
+        t          = time.monotonic()
+        active     = self._player.active_button >= 0
+        selected   = any(self._controller._btn_on)
+
+        if active:
+            target = list(STATUS_PLAYING)
+        elif selected:
+            target = list(STATUS_SELECTED)
+        else:
+            pulse  = 0.5 + 0.5 * math.sin(2 * math.pi * t / 3.0)
+            target = [
+                STATUS_IDLE_BASE[j] + (STATUS_IDLE_PEAK[j] - STATUS_IDLE_BASE[j]) * pulse
+                for j in range(3)
+            ]
+
+        self._status_cur = [
+            self._status_cur[j] + (target[j] - self._status_cur[j]) * STATUS_LERP
+            for j in range(3)
+        ]
+        self._status_px[0] = tuple(int(c) for c in self._status_cur)
+        self._status_px.show()
+
     def shutdown_blink(self):
         self._shutdown_mode = True
         def _run():
@@ -184,24 +238,44 @@ class LedController:
                     led.value = 1.0
                 if self._cancel_led:
                     self._cancel_led.value = 1.0
+                if self._status_px:
+                    self._status_px[0] = (255, 0, 0)
+                    self._status_px.show()
                 time.sleep(0.1)
                 for led in self._btn_leds:
                     led.value = 0
                 if self._cancel_led:
                     self._cancel_led.value = 0
+                if self._status_px:
+                    self._status_px[0] = (0, 0, 0)
+                    self._status_px.show()
                 time.sleep(0.1)
         threading.Thread(target=_run, daemon=True, name="shutdown-blink").start()
 
     def off(self):
-        self._cancel_cur = 0.0
-        self._btn_cur    = [0.0] * len(self._btn_leds)
+        self._cancel_cur  = 0.0
+        self._btn_cur     = [0.0] * len(self._btn_leds)
+        self._status_cur  = [0.0, 0.0, 0.0]
         if self._cancel_led:
             self._cancel_led.value = 0
         for led in self._btn_leds:
             led.value = 0
+        if self._status_px:
+            self._status_px[0] = (0, 0, 0)
+            self._status_px.show()
 
     def test_pixel(self, index=0):
-        """index 0 → cancel LED; index 1–5 → button LED 0–4."""
+        """index 0 → cancel LED; index 1–5 → button LED 0–4; index 6 → status LED."""
+        if index == 6:
+            if not self.status_available:
+                return "Status LED not available (BCM%d)" % hwconfig.PIN_STATUS_LED
+            def _run():
+                for color in [(200, 0, 0), (0, 200, 0), (0, 0, 200), (200, 100, 0), (0, 0, 0)]:
+                    self._status_px[0] = color
+                    self._status_px.show()
+                    time.sleep(0.4)
+            threading.Thread(target=_run, daemon=True).start()
+            return "Testing status LED (R→G→B→amber)"
         if index == 0:
             if not self._cancel_led:
                 return "Cancel LED not available (BCM%d)" % hwconfig.PIN_CANCEL_LED
