@@ -56,10 +56,10 @@ WAVE_LERP_UP   = 0.07   # ~1.5s to 90% — slow wave rise  (lerp mode)
 WAVE_LERP_DOWN = 0.05   # ~2.1s to 90% — slow wave fall  (lerp mode)
 
 # Status LED colors (RGB tuples for each system state)
-STATUS_IDLE_BASE  = (0,   0,  18)   # dim blue trough of idle pulse
-STATUS_IDLE_PEAK  = (0,   0,  70)   # blue crest
-STATUS_SELECTED   = (80,  30,  0)   # dim amber — button selected, handset down
-STATUS_PLAYING    = (220, 80,  0)   # bright amber — audio active
+STATUS_IDLE_BASE  = (0,   0,   4)   # very dim blue trough
+STATUS_IDLE_PEAK  = (0,   0,  18)   # dim blue crest
+STATUS_SELECTED   = (20,  8,   0)   # very dim amber — button selected
+STATUS_PLAYING    = (50,  18,  0)   # dim amber — audio active
 STATUS_LERP       = 0.12            # ~350ms color transition
 
 
