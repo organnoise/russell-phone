@@ -33,7 +33,7 @@ import hwconfig
 # "sine" — sine generator sets target each frame, lerp follows it
 # "lerp" — LEDs lerp between WAVE_BASE and WAVE_PEAK with staggered timing,
 #           no sine; creates a soft organic breathing sweep
-WAVE_MODE = "lerp"
+WAVE_MODE = "sine"
 
 # ── Timing ────────────────────────────────────────────────────────────────────
 WAVE_PERIOD_S    = 3.0    # sine mode: seconds for wave to sweep all 5 LEDs
@@ -43,7 +43,7 @@ POLL_INTERVAL_S  = 0.05   # 50ms → ~20 fps
 # ── Brightness levels (0.0–1.0) ───────────────────────────────────────────────
 PLAYBACK_DIM     = 0.18   # non-selected button LEDs (raised to avoid quantization zone)
 PLAYBACK_BRIGHT  = 1.0
-WAVE_BASE        = 0.22   # wave / breathe trough (raised floor keeps away from 0)
+WAVE_BASE        = 0.03   # wave / breathe trough
 WAVE_PEAK        = 0.72   # wave / breathe crest
 CANCEL_DIM       = 0.20
 CANCEL_PULSE_MIN = 0.10
