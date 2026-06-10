@@ -15,9 +15,14 @@ header h1{font-size:1.1em;letter-spacing:.05em;flex:1}
 header a{color:#888;font-size:.82em;text-decoration:none;flex-shrink:0}
 header a:hover{color:#e0e0e0}
 
-nav{display:flex;background:#1a1a2e}
-nav button{flex:1;padding:11px 0;background:none;border:none;border-bottom:2px solid transparent;color:#888;cursor:pointer;font-size:.82em;letter-spacing:.05em;text-transform:uppercase}
-nav button.active{color:#fff;border-bottom-color:#e94560}
+nav{display:flex;align-items:stretch;background:#1a1a2e}
+.nav-tabs{display:flex;flex:1}
+.nav-tabs button{flex:1;padding:11px 0;background:none;border:none;border-bottom:2px solid transparent;color:#888;cursor:pointer;font-size:.82em;letter-spacing:.05em;text-transform:uppercase}
+.nav-tabs button.active{color:#fff;border-bottom-color:#e94560}
+.nav-tz{display:flex;align-items:center;gap:6px;padding:0 12px;border-left:1px solid #2a2a3e;flex-shrink:0}
+.nav-tz span{font-size:.72em;color:#555;white-space:nowrap}
+.nav-tz button{background:#0f3460;border:none;color:#aaa;cursor:pointer;font-size:.72em;padding:4px 9px;border-radius:4px;white-space:nowrap}
+.nav-tz button:hover{color:#e0e0e0}
 
 .page{display:none;padding:16px;max-width:760px;margin:0 auto}
 .page.active{display:block}
@@ -59,10 +64,16 @@ tr.expandable:hover td{background:rgba(255,255,255,.02)}
 </header>
 
 <nav>
-  <button class="active" onclick="goPage(this,'overview')">Overview</button>
-  <button onclick="goPage(this,'files')">Files</button>
-  <button onclick="goPage(this,'timeline')">Timeline</button>
-  <button onclick="goPage(this,'sessions')">Sessions</button>
+  <div class="nav-tabs">
+    <button class="active" onclick="goPage(this,'overview')">Overview</button>
+    <button onclick="goPage(this,'files')">Files</button>
+    <button onclick="goPage(this,'timeline')">Timeline</button>
+    <button onclick="goPage(this,'sessions')">Sessions</button>
+  </div>
+  <div class="nav-tz">
+    <span id="tzLabel">UTC</span>
+    <button id="tzToggle" onclick="toggleTz()">local time</button>
+  </div>
 </nav>
 
 <!-- ── OVERVIEW ─────────────────────────────────────────────────────────────── -->
@@ -74,12 +85,10 @@ tr.expandable:hover td{background:rgba(255,255,255,.02)}
     <div class="stat-card"><div class="stat-val" id="s-listen">—</div><div class="stat-label">Total Listen</div></div>
     <div class="stat-card"><div class="stat-val" id="s-top-file">—</div><div class="stat-label">Most Played</div></div>
   </div>
-
   <div class="card">
     <div class="card-title">Plays per Track</div>
     <div class="chart-wrap"><canvas id="chartPlays"></canvas></div>
   </div>
-
   <div style="text-align:right;margin-top:4px">
     <a href="/api/stats/csv" class="btn btn-secondary" download="millphone_analytics.csv">&#8595; Download CSV</a>
   </div>
@@ -108,11 +117,6 @@ tr.expandable:hover td{background:rgba(255,255,255,.02)}
 
 <!-- ── TIMELINE ──────────────────────────────────────────────────────────────── -->
 <div id="page-timeline" class="page">
-  <div style="display:flex;align-items:center;justify-content:flex-end;margin-bottom:10px;gap:8px">
-    <span style="font-size:.78em;color:#555">Showing: <strong id="tzLabel">UTC</strong></span>
-    <button class="btn btn-secondary" id="tzToggle" onclick="toggleTz()"
-            style="padding:4px 12px;font-size:.78em">Switch to local time</button>
-  </div>
   <div class="card">
     <div class="card-title">Plays by Hour of Day</div>
     <div class="chart-wrap"><canvas id="chartHour"></canvas></div>
@@ -126,9 +130,9 @@ tr.expandable:hover td{background:rgba(255,255,255,.02)}
 <!-- ── SESSIONS ──────────────────────────────────────────────────────────────── -->
 <div id="page-sessions" class="page">
   <div class="card">
-    <div class="card-title">Sessions <span style="color:#555;font-weight:400;font-style:italic;font-size:.95em">(most recent first — click a row to expand plays)</span></div>
+    <div class="card-title">Sessions <span style="color:#555;font-weight:400;font-style:italic;font-size:.95em">(most recent first — click row to expand plays)</span></div>
     <table>
-      <thead><tr><th>#</th><th>Start (UTC)</th><th>Duration</th><th>Plays</th></tr></thead>
+      <thead><tr><th>#</th><th id="sessTimeHeader">Start (UTC)</th><th>Duration</th><th>Plays</th></tr></thead>
       <tbody id="sessionTable"><tr><td colspan="4" class="empty">Loading…</td></tr></tbody>
     </table>
   </div>
@@ -141,17 +145,18 @@ const GREEN  = '#a6e3a1';
 const GRID   = '#2a2a3e';
 const TEXT   = '#888';
 
-Chart.defaults.color          = TEXT;
-Chart.defaults.borderColor    = GRID;
-Chart.defaults.font.family    = 'system-ui, sans-serif';
-Chart.defaults.font.size      = 12;
+Chart.defaults.color       = TEXT;
+Chart.defaults.borderColor = GRID;
+Chart.defaults.font.family = 'system-ui, sans-serif';
+Chart.defaults.font.size   = 12;
 
-let _charts = {};
-let _tl = {};
+let _charts     = {};
+let _tl         = {};
+let _sess       = [];
 let _useLocalTz = false;
 
-const _localTzName  = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const _offsetH      = -new Date().getTimezoneOffset() / 60;  // hours ahead of UTC
+const _localTzName = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const _offsetH     = -new Date().getTimezoneOffset() / 60;  // hours ahead of UTC
 
 function fmt(s) {
   if (s == null || s === '') return '—';
@@ -165,6 +170,7 @@ function shortName(fn) {
 }
 
 function fmtTime(utcStr) {
+  if (!utcStr) return '—';
   if (_useLocalTz) {
     return new Date(utcStr).toLocaleString(undefined, {
       year: 'numeric', month: '2-digit', day: '2-digit',
@@ -182,8 +188,7 @@ function makeChart(id, type, data, opts) {
   if (_charts[id]) _charts[id].destroy();
   const ctx = document.getElementById(id).getContext('2d');
   _charts[id] = new Chart(ctx, {
-    type,
-    data,
+    type, data,
     options: {
       responsive: true, maintainAspectRatio: false,
       plugins: { legend: { display: false } },
@@ -193,7 +198,7 @@ function makeChart(id, type, data, opts) {
 }
 
 function goPage(btn, id) {
-  document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.nav-tabs button').forEach(b => b.classList.remove('active'));
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   btn.classList.add('active');
   document.getElementById('page-' + id).classList.add('active');
@@ -201,22 +206,15 @@ function goPage(btn, id) {
 
 function renderTimeline() {
   const offset = _useLocalTz ? _offsetH : 0;
-  const label  = _useLocalTz ? _localTzName : 'UTC';
-
-  document.getElementById('tzLabel').textContent = label;
-  document.getElementById('tzToggle').textContent =
-    _useLocalTz ? 'Switch to UTC' : 'Switch to local time (' + _localTzName + ')';
   document.getElementById('dayTzNote').textContent =
     _useLocalTz ? '(local dates — approximate)' : '(UTC dates)';
 
-  const hours = Array.from({length: 24}, (_, h) => h);
-  // Rotate UTC counts by the offset so each bar aligns to local/UTC hour
+  const hours     = Array.from({length: 24}, (_, h) => h);
   const utcCounts = hours.map(h => ((_tl.by_hour||[]).find(r => r.hour === h) || {count:0}).count);
   const hourCounts = hours.map((_, i) => {
     const srcH = ((i - offset) % 24 + 24) % 24;
     return utcCounts[Math.round(srcH)] || 0;
   });
-
   makeChart('chartHour', 'bar', {
     labels: hours.map(h => h + ':00'),
     datasets: [{ label: 'Plays', data: hourCounts, backgroundColor: ACCENT, borderRadius: 3 }]
@@ -231,9 +229,50 @@ function renderTimeline() {
   }, { scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } });
 }
 
+function renderSessions() {
+  const label = _useLocalTz ? _localTzName : 'UTC';
+  document.getElementById('sessTimeHeader').textContent = 'Start (' + label + ')';
+
+  const st = document.getElementById('sessionTable');
+  if (!_sess.length) {
+    st.innerHTML = '<tr><td colspan="4" class="empty">No sessions yet</td></tr>';
+    return;
+  }
+  st.innerHTML = _sess.map((s, i) => {
+    const playsHtml = (s.plays || []).map(p => `
+      <tr class="sub-plays" data-sess="${i}">
+        <td></td>
+        <td>${p.filename}</td>
+        <td>${fmt(p.duration_s)}</td>
+        <td>${p.completed ? '<span class="pill done">complete</span>' : '<span class="pill">partial</span>'}</td>
+      </tr>`).join('');
+    const hasSubs = s.plays && s.plays.length > 0;
+    return `
+      <tr class="${hasSubs ? 'expandable' : ''}" onclick="${hasSubs ? 'toggleSubs('+i+')' : ''}">
+        <td style="color:#555">${s.id}</td>
+        <td>${fmtTime(s.start_time)}</td>
+        <td>${fmt(s.duration_s)}</td>
+        <td>${s.play_count || 0}${hasSubs ? ' <button class="toggle-btn" id="tbtn-'+i+'">&#9654;</button>' : ''}</td>
+      </tr>
+      ${playsHtml}`;
+  }).join('');
+}
+
+function toggleSubs(i) {
+  const subs = document.querySelectorAll('[data-sess="' + i + '"]');
+  const btn  = document.getElementById('tbtn-' + i);
+  const open = subs[0] && subs[0].style.display === 'table-row';
+  subs.forEach(el => el.style.display = open ? 'none' : 'table-row');
+  if (btn) btn.innerHTML = open ? '&#9654;' : '&#9660;';
+}
+
 function toggleTz() {
   _useLocalTz = !_useLocalTz;
+  const label = _useLocalTz ? _localTzName : 'UTC';
+  document.getElementById('tzLabel').textContent = label;
+  document.getElementById('tzToggle').textContent = _useLocalTz ? 'UTC' : 'local time';
   renderTimeline();
+  renderSessions();
 }
 
 async function loadAll() {
@@ -245,22 +284,21 @@ async function loadAll() {
   ]);
 
   // ── Overview ──────────────────────────────────────────────────────────────
-  document.getElementById('s-sessions').textContent   = sum.total_sessions ?? '0';
-  document.getElementById('s-plays').textContent      = sum.total_plays ?? '0';
+  document.getElementById('s-sessions').textContent    = sum.total_sessions ?? '0';
+  document.getElementById('s-plays').textContent       = sum.total_plays ?? '0';
   document.getElementById('s-avg-session').textContent = fmt(sum.avg_session_s);
-  document.getElementById('s-listen').textContent     = fmt(sum.total_listen_s);
-  document.getElementById('s-top-file').textContent   =
+  document.getElementById('s-listen').textContent      = fmt(sum.total_listen_s);
+  document.getElementById('s-top-file').textContent    =
     sum.most_played_file
-      ? shortName(sum.most_played_file) + '\n(' + (sum.most_played_count||0) + '×)'
+      ? shortName(sum.most_played_file) + ' (' + (sum.most_played_count||0) + '×)'
       : '—';
   if (sum.date_first)
     document.getElementById('dateRange').textContent =
       sum.date_first + ' – ' + sum.date_last;
 
   if (plays.length) {
-    const labels = plays.map(p => shortName(p.filename));
     makeChart('chartPlays', 'bar', {
-      labels,
+      labels: plays.map(p => shortName(p.filename)),
       datasets: [{ label: 'Plays', data: plays.map(p => p.play_count),
                    backgroundColor: ACCENT, borderRadius: 4 }]
     }, { scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } });
@@ -275,7 +313,6 @@ async function loadAll() {
                    data: plays.map(p => p.avg_duration_s ? +p.avg_duration_s.toFixed(1) : 0),
                    backgroundColor: BLUE, borderRadius: 4 }]
     }, { scales: { y: { beginAtZero: true } } });
-
     makeChart('chartCompletion', 'bar', {
       labels,
       datasets: [{ label: 'Completion %',
@@ -284,57 +321,22 @@ async function loadAll() {
     }, { scales: { y: { beginAtZero: true, max: 100 } } });
   }
 
-  const ft = document.getElementById('fileTable');
-  ft.innerHTML = plays.length ? plays.map(p => `
-    <tr>
-      <td>${p.filename}</td>
-      <td>${p.play_count}</td>
-      <td>${fmt(p.avg_duration_s)}</td>
-      <td>${pct(p.avg_completion)}</td>
-      <td>${p.avg_master_vol != null ? pct(p.avg_master_vol) : '—'}</td>
-    </tr>`).join('')
+  document.getElementById('fileTable').innerHTML = plays.length
+    ? plays.map(p => `
+        <tr>
+          <td>${p.filename}</td>
+          <td>${p.play_count}</td>
+          <td>${fmt(p.avg_duration_s)}</td>
+          <td>${pct(p.avg_completion)}</td>
+          <td>${p.avg_master_vol != null ? pct(p.avg_master_vol) : '—'}</td>
+        </tr>`).join('')
     : '<tr><td colspan="5" class="empty">No data yet</td></tr>';
 
-  // ── Timeline ──────────────────────────────────────────────────────────────
-  _tl = tl;
+  // ── Timeline + Sessions ───────────────────────────────────────────────────
+  _tl   = tl;
+  _sess = sess;
   renderTimeline();
-
-  // ── Sessions ──────────────────────────────────────────────────────────────
-  const st = document.getElementById('sessionTable');
-  if (!sess.length) {
-    st.innerHTML = '<tr><td colspan="4" class="empty">No sessions yet</td></tr>';
-    return;
-  }
-  st.innerHTML = sess.map((s, i) => {
-    const dt  = s.start_time ? fmtTime(s.start_time) : '—';
-    const playsHtml = (s.plays || []).map(p => `
-      <tr class="sub-plays" id="sub-${i}">
-        <td></td>
-        <td>${p.filename}</td>
-        <td>${fmt(p.duration_s)}</td>
-        <td>${p.completed ? '<span class="pill done">complete</span>' : '<span class="pill">partial</span>'}</td>
-      </tr>`).join('');
-    const hasSubs = s.plays && s.plays.length > 0;
-    return `
-      <tr class="${hasSubs ? 'expandable' : ''}" onclick="${hasSubs ? 'toggleSubs(this,'+i+')' : ''}">
-        <td style="color:#555">${s.id}</td>
-        <td>${dt}</td>
-        <td>${fmt(s.duration_s)}</td>
-        <td>${s.play_count || 0}${hasSubs ? ' <button class="toggle-btn" id="tbtn-'+i+'">&#9654;</button>' : ''}</td>
-      </tr>
-      ${playsHtml}`;
-  }).join('');
-
-  // Hide all sub-play rows initially — they were rendered inline, re-hide them
-  document.querySelectorAll('.sub-plays').forEach(el => el.style.display = 'none');
-}
-
-function toggleSubs(row, i) {
-  const subs = document.querySelectorAll('#sub-' + i);
-  const btn  = document.getElementById('tbtn-' + i);
-  const open = subs[0] && subs[0].style.display !== 'none';
-  subs.forEach(el => el.style.display = open ? 'none' : '');
-  if (btn) btn.innerHTML = open ? '&#9654;' : '&#9660;';
+  renderSessions();
 }
 
 loadAll();
