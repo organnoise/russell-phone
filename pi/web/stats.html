@@ -169,6 +169,7 @@ let _sess       = [];
 let _useLocalTz = false;
 let _sortKey    = 'start_time';
 let _sortDir    = 'desc';
+let _expanded   = new Set();  // session IDs currently expanded
 
 const _localTzName = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const _offsetH     = -new Date().getTimezoneOffset() / 60;  // hours ahead of UTC
@@ -263,9 +264,9 @@ function renderSessions() {
     st.innerHTML = '<tr><td colspan="4" class="empty">No sessions yet</td></tr>';
     return;
   }
-  st.innerHTML = sorted.map((s, i) => {
+  st.innerHTML = sorted.map(s => {
     const playsHtml = (s.plays || []).map(p => `
-      <tr class="sub-plays" data-sess="${i}">
+      <tr class="sub-plays" data-sess="${s.id}">
         <td></td>
         <td>${p.filename}</td>
         <td>${fmt(p.duration_s)}</td>
@@ -273,14 +274,22 @@ function renderSessions() {
       </tr>`).join('');
     const hasSubs = s.plays && s.plays.length > 0;
     return `
-      <tr class="${hasSubs ? 'expandable' : ''}" onclick="${hasSubs ? 'toggleSubs('+i+')' : ''}">
+      <tr class="${hasSubs ? 'expandable' : ''}" onclick="${hasSubs ? 'toggleSubs('+s.id+')' : ''}">
         <td style="color:#555">${s.id}</td>
         <td>${fmtTime(s.start_time)}</td>
         <td>${fmt(s.duration_s)}</td>
-        <td>${s.play_count || 0}${hasSubs ? ' <button class="toggle-btn" id="tbtn-'+i+'">&#9654;</button>' : ''}</td>
+        <td>${s.play_count || 0}${hasSubs ? ' <button class="toggle-btn" id="tbtn-'+s.id+'">&#9654;</button>' : ''}</td>
       </tr>
       ${playsHtml}`;
   }).join('');
+
+  // Restore expanded state after re-render
+  _expanded.forEach(id => {
+    document.querySelectorAll('[data-sess="'+id+'"]').forEach(el => el.style.display = 'table-row');
+    const btn = document.getElementById('tbtn-' + id);
+    if (btn) btn.innerHTML = '&#9660;';
+  });
+  _updateExpandAllBtn();
 }
 
 function sortSessions(key) {
@@ -302,22 +311,38 @@ function sortSessions(key) {
 }
 
 function toggleExpandAll() {
-  const subs = document.querySelectorAll('.sub-plays');
-  const btn  = document.getElementById('expandAllBtn');
-  const anyHidden = Array.from(subs).some(el => el.style.display !== 'table-row');
-  subs.forEach(el => el.style.display = anyHidden ? 'table-row' : 'none');
-  document.querySelectorAll('.toggle-btn').forEach(b => {
-    b.innerHTML = anyHidden ? '&#9660;' : '&#9654;';
-  });
-  btn.textContent = anyHidden ? 'Collapse all' : 'Expand all';
+  const sessionsWithPlays = _sess.filter(s => s.plays && s.plays.length);
+  const allExpanded = sessionsWithPlays.every(s => _expanded.has(s.id));
+  if (allExpanded) {
+    _expanded.clear();
+  } else {
+    sessionsWithPlays.forEach(s => _expanded.add(s.id));
+  }
+  renderSessions();
 }
 
-function toggleSubs(i) {
-  const subs = document.querySelectorAll('[data-sess="' + i + '"]');
-  const btn  = document.getElementById('tbtn-' + i);
-  const open = subs[0] && subs[0].style.display === 'table-row';
-  subs.forEach(el => el.style.display = open ? 'none' : 'table-row');
-  if (btn) btn.innerHTML = open ? '&#9654;' : '&#9660;';
+function toggleSubs(id) {
+  if (_expanded.has(id)) {
+    _expanded.delete(id);
+    document.querySelectorAll('[data-sess="'+id+'"]').forEach(el => el.style.display = 'none');
+    const btn = document.getElementById('tbtn-' + id);
+    if (btn) btn.innerHTML = '&#9654;';
+  } else {
+    _expanded.add(id);
+    document.querySelectorAll('[data-sess="'+id+'"]').forEach(el => el.style.display = 'table-row');
+    const btn = document.getElementById('tbtn-' + id);
+    if (btn) btn.innerHTML = '&#9660;';
+  }
+  _updateExpandAllBtn();
+}
+
+function _updateExpandAllBtn() {
+  const btn = document.getElementById('expandAllBtn');
+  if (!btn) return;
+  const sessionsWithPlays = _sess.filter(s => s.plays && s.plays.length);
+  const allExpanded = sessionsWithPlays.length > 0 &&
+                      sessionsWithPlays.every(s => _expanded.has(s.id));
+  btn.textContent = allExpanded ? 'Collapse all' : 'Expand all';
 }
 
 function toggleTz() {
