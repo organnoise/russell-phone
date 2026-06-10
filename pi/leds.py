@@ -7,7 +7,7 @@ Physical layout:
 Behaviour:
   No button toggled:
     Cancel LED off.
-    Button LEDs dim with sine wave sweeping left→right.
+    Button LEDs animate in idle wave (see WAVE_MODE).
 
   Button toggled, handset down:
     Cancel LED solid dim.
@@ -29,34 +29,36 @@ import time
 import act_led
 import hwconfig
 
-WAVE_PERIOD_S    = 3.0
-PULSE_PERIOD_S   = 1.4
-POLL_INTERVAL_S  = 0.05
+# ── Wave animation mode ───────────────────────────────────────────────────────
+# "sine" — sine generator sets target each frame, lerp follows it
+# "lerp" — LEDs lerp between WAVE_BASE and WAVE_PEAK with staggered timing,
+#           no sine; creates a soft organic breathing sweep
+WAVE_MODE = "lerp"
 
-PLAYBACK_DIM     = 0.08
+# ── Timing ────────────────────────────────────────────────────────────────────
+WAVE_PERIOD_S    = 3.0    # sine mode: seconds for wave to sweep all 5 LEDs
+PULSE_PERIOD_S   = 1.4    # cancel LED pulse cycle
+POLL_INTERVAL_S  = 0.05   # 50ms → ~20 fps
+
+# ── Brightness levels (0.0–1.0) ───────────────────────────────────────────────
+PLAYBACK_DIM     = 0.18   # non-selected button LEDs (raised to avoid quantization zone)
 PLAYBACK_BRIGHT  = 1.0
-WAVE_BASE        = 0.12
-WAVE_PEAK        = 0.38
+WAVE_BASE        = 0.22   # wave / breathe trough (raised floor keeps away from 0)
+WAVE_PEAK        = 0.72   # wave / breathe crest
 CANCEL_DIM       = 0.20
 CANCEL_PULSE_MIN = 0.10
 CANCEL_PULSE_MAX = 0.55
 
-# Lerp factors per 50ms frame.
-# LERP_UP:   ~190ms to reach 90% — snappy brightening
-# LERP_DOWN: ~400ms to reach 90% — smooth dimming / state transitions
-LERP_UP   = 0.45
-LERP_DOWN = 0.25
-
-GAMMA = 2.2   # perceptual correction — makes low-brightness steps appear uniform
+# ── Lerp factors (per 50ms frame) ─────────────────────────────────────────────
+LERP_UP        = 0.45   # ~190ms to 90% — snappy brightening
+LERP_DOWN      = 0.25   # ~400ms to 90% — smooth dimming
+WAVE_LERP_UP   = 0.07   # ~1.5s to 90% — slow wave rise  (lerp mode)
+WAVE_LERP_DOWN = 0.05   # ~2.1s to 90% — slow wave fall  (lerp mode)
 
 
 def _lerp(cur, target):
     alpha = LERP_UP if target > cur else LERP_DOWN
     return cur + (target - cur) * alpha
-
-
-def _gamma(v):
-    return pow(max(0.0, min(1.0, v)), GAMMA)
 
 
 class LedController:
@@ -69,6 +71,7 @@ class LedController:
         self._shutdown_mode = False
         self._cancel_cur    = 0.0
         self._btn_cur       = []
+        self._btn_wave_dir  = []   # lerp mode: 1=rising, -1=falling per LED
 
     def setup(self):
         import logbus
@@ -77,7 +80,10 @@ class LedController:
             self._btn_leds = [PWMLED(pin) for pin in hwconfig.BUTTON_LED_PINS]
             for led in self._btn_leds:
                 led.value = 0
-            self._btn_cur = [0.0] * len(self._btn_leds)
+            n = len(self._btn_leds)
+            # Stagger starting positions so LEDs don't all breathe in sync
+            self._btn_cur      = [WAVE_BASE + (WAVE_PEAK - WAVE_BASE) * (i / n) for i in range(n)]
+            self._btn_wave_dir = [1 if i < n / 2 else -1 for i in range(n)]
             self.available = True
             logbus.log("Button LEDs ready on BCM %s" % list(hwconfig.BUTTON_LED_PINS))
         except Exception as e:
@@ -125,7 +131,7 @@ class LedController:
         selected = next((i for i, on in enumerate(btn_on) if on), -1)
         wave_on  = (selected < 0)
 
-        # Cancel LED — compute target then lerp current toward it
+        # ── Cancel LED ────────────────────────────────────────────────────────
         if selected >= 0:
             if handset_up:
                 pulse    = 0.5 + 0.5 * math.sin(2 * math.pi * t / PULSE_PERIOD_S)
@@ -137,24 +143,37 @@ class LedController:
 
         self._cancel_cur = _lerp(self._cancel_cur, cancel_t)
         if self._cancel_led:
-            self._cancel_led.value = _gamma(self._cancel_cur * brightness)
+            self._cancel_led.value = min(1.0, self._cancel_cur * brightness)
 
         if not self.available:
             return
 
-        # Button LEDs — compute target per LED then lerp current toward it
+        # ── Button LEDs ───────────────────────────────────────────────────────
         n = len(self._btn_leds)
         for i, led in enumerate(self._btn_leds):
             if i == selected:
-                btn_t = PLAYBACK_BRIGHT
-            elif wave_on:
-                phase = (t / WAVE_PERIOD_S - i / n) % 1.0
-                btn_t = WAVE_BASE + (WAVE_PEAK - WAVE_BASE) * (0.5 + 0.5 * math.sin(2 * math.pi * phase))
-            else:
-                btn_t = PLAYBACK_DIM
+                self._btn_cur[i] = _lerp(self._btn_cur[i], PLAYBACK_BRIGHT)
 
-            self._btn_cur[i] = _lerp(self._btn_cur[i], btn_t)
-            led.value = _gamma(self._btn_cur[i] * brightness)
+            elif wave_on and WAVE_MODE == "lerp":
+                cur = self._btn_cur[i]
+                # Flip direction when close to target
+                if self._btn_wave_dir[i] == 1 and cur >= WAVE_PEAK - 0.01:
+                    self._btn_wave_dir[i] = -1
+                elif self._btn_wave_dir[i] == -1 and cur <= WAVE_BASE + 0.01:
+                    self._btn_wave_dir[i] = 1
+                wave_t = WAVE_PEAK if self._btn_wave_dir[i] == 1 else WAVE_BASE
+                alpha  = WAVE_LERP_UP if wave_t > cur else WAVE_LERP_DOWN
+                self._btn_cur[i] = cur + (wave_t - cur) * alpha
+
+            elif wave_on:  # sine mode
+                phase = (t / WAVE_PERIOD_S - i / n) % 1.0
+                wave_t = WAVE_BASE + (WAVE_PEAK - WAVE_BASE) * (0.5 + 0.5 * math.sin(2 * math.pi * phase))
+                self._btn_cur[i] = _lerp(self._btn_cur[i], wave_t)
+
+            else:
+                self._btn_cur[i] = _lerp(self._btn_cur[i], PLAYBACK_DIM)
+
+            led.value = min(1.0, self._btn_cur[i] * brightness)
 
     def shutdown_blink(self):
         self._shutdown_mode = True
