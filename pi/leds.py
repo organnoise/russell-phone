@@ -19,6 +19,7 @@ Behaviour:
     Selected button LED bright.
     Other button LEDs static dim.
 
+All state changes lerp smoothly — fast to brighten, slower to dim.
 Global brightness is user-configurable via web UI (stored in config as led_brightness).
 """
 import math
@@ -40,14 +41,28 @@ CANCEL_DIM       = 0.20
 CANCEL_PULSE_MIN = 0.10
 CANCEL_PULSE_MAX = 0.55
 
+# Lerp factors per 50ms frame.
+# LERP_UP:   ~190ms to reach 90% — snappy brightening
+# LERP_DOWN: ~400ms to reach 90% — smooth dimming / state transitions
+LERP_UP   = 0.45
+LERP_DOWN = 0.25
+
+
+def _lerp(cur, target):
+    alpha = LERP_UP if target > cur else LERP_DOWN
+    return cur + (target - cur) * alpha
+
 
 class LedController:
     def __init__(self):
-        self._btn_leds   = []
-        self._cancel_led = None
-        self._player     = None
-        self._controller = None
-        self.available   = False
+        self._btn_leds      = []
+        self._cancel_led    = None
+        self._player        = None
+        self._controller    = None
+        self.available      = False
+        self._shutdown_mode = False
+        self._cancel_cur    = 0.0
+        self._btn_cur       = []
 
     def setup(self):
         import logbus
@@ -56,6 +71,7 @@ class LedController:
             self._btn_leds = [PWMLED(pin) for pin in hwconfig.BUTTON_LED_PINS]
             for led in self._btn_leds:
                 led.value = 0
+            self._btn_cur = [0.0] * len(self._btn_leds)
             self.available = True
             logbus.log("Button LEDs ready on BCM %s" % list(hwconfig.BUTTON_LED_PINS))
         except Exception as e:
@@ -93,6 +109,8 @@ class LedController:
             time.sleep(POLL_INTERVAL_S)
 
     def _render(self):
+        if self._shutdown_mode:
+            return
         t          = time.monotonic()
         btn_on     = self._controller._btn_on
         handset_up = self._controller.handset_up
@@ -101,32 +119,57 @@ class LedController:
         selected = next((i for i, on in enumerate(btn_on) if on), -1)
         wave_on  = (selected < 0)
 
-        if self._cancel_led:
-            if selected >= 0:
-                if handset_up:
-                    pulse    = 0.5 + 0.5 * math.sin(2 * math.pi * t / PULSE_PERIOD_S)
-                    cancel_v = CANCEL_PULSE_MIN + (CANCEL_PULSE_MAX - CANCEL_PULSE_MIN) * pulse
-                else:
-                    cancel_v = CANCEL_DIM
+        # Cancel LED — compute target then lerp current toward it
+        if selected >= 0:
+            if handset_up:
+                pulse    = 0.5 + 0.5 * math.sin(2 * math.pi * t / PULSE_PERIOD_S)
+                cancel_t = CANCEL_PULSE_MIN + (CANCEL_PULSE_MAX - CANCEL_PULSE_MIN) * pulse
             else:
-                cancel_v = 0.0
-            self._cancel_led.value = min(1.0, cancel_v * brightness)
+                cancel_t = CANCEL_DIM
+        else:
+            cancel_t = 0.0
+
+        self._cancel_cur = _lerp(self._cancel_cur, cancel_t)
+        if self._cancel_led:
+            self._cancel_led.value = min(1.0, self._cancel_cur * brightness)
 
         if not self.available:
             return
 
+        # Button LEDs — compute target per LED then lerp current toward it
         n = len(self._btn_leds)
         for i, led in enumerate(self._btn_leds):
             if i == selected:
-                v = PLAYBACK_BRIGHT
+                btn_t = PLAYBACK_BRIGHT
             elif wave_on:
                 phase = (t / WAVE_PERIOD_S - i / n) % 1.0
-                v = WAVE_BASE + (WAVE_PEAK - WAVE_BASE) * (0.5 + 0.5 * math.sin(2 * math.pi * phase))
+                btn_t = WAVE_BASE + (WAVE_PEAK - WAVE_BASE) * (0.5 + 0.5 * math.sin(2 * math.pi * phase))
             else:
-                v = PLAYBACK_DIM
-            led.value = min(1.0, v * brightness)
+                btn_t = PLAYBACK_DIM
+
+            self._btn_cur[i] = _lerp(self._btn_cur[i], btn_t)
+            led.value = min(1.0, self._btn_cur[i] * brightness)
+
+    def shutdown_blink(self):
+        self._shutdown_mode = True
+        def _run():
+            end = time.monotonic() + 3.0
+            while time.monotonic() < end:
+                for led in self._btn_leds:
+                    led.value = 1.0
+                if self._cancel_led:
+                    self._cancel_led.value = 1.0
+                time.sleep(0.1)
+                for led in self._btn_leds:
+                    led.value = 0
+                if self._cancel_led:
+                    self._cancel_led.value = 0
+                time.sleep(0.1)
+        threading.Thread(target=_run, daemon=True, name="shutdown-blink").start()
 
     def off(self):
+        self._cancel_cur = 0.0
+        self._btn_cur    = [0.0] * len(self._btn_leds)
         if self._cancel_led:
             self._cancel_led.value = 0
         for led in self._btn_leds:
