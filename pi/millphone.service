@@ -10,7 +10,9 @@ Environment=SDL_AUDIODRIVER=pulse
 Environment=PULSE_SERVER=unix:/run/user/__UID__/pulse/native
 Environment=MILLPHONE_WEB_PORT=80
 ExecStartPre=+/bin/bash -c 'for d in /sys/class/leds/ACT /sys/class/leds/led0; do [ -d "$d" ] && chmod a+w "$d/brightness" "$d/trigger" "$d/delay_on" "$d/delay_off" 2>/dev/null; done; true'
-ExecStartPre=/bin/bash -c 'XDG_RUNTIME_DIR=/run/user/1000 /usr/bin/wpctl set-volume @DEFAULT_AUDIO_SINK@ 1.0 || true'
+ExecStartPre=+/bin/bash -c 'for cpu in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance > "$cpu" 2>/dev/null || true; done'
+ExecStartPre=/bin/bash -c 'for i in $(seq 30); do [ -S /run/user/__UID__/pulse/native ] && break; sleep 0.5; done'
+ExecStartPre=/bin/bash -c 'XDG_RUNTIME_DIR=/run/user/__UID__ /usr/bin/wpctl set-volume @DEFAULT_AUDIO_SINK@ 1.0 || true'
 ExecStart=/usr/bin/python3 main.py
 Nice=-10
 CPUSchedulingPolicy=rr
