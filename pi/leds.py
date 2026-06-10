@@ -114,7 +114,7 @@ class LedController:
                 spi, 1, brightness=1.0, auto_write=False,
                 pixel_order=neopixel_spi.RGB,
             )
-            self._status_px[0] = (0, 0, 0)
+            self._status_px[0] = (220, 80, 0)   # orange = booting
             self._status_px.show()
             self.status_available = True
             logbus.log("Status LED ready on SPI MOSI (BCM%d)" % hwconfig.PIN_STATUS_LED)

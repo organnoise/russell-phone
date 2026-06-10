@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 
+import act_led
 import hwconfig
 import logbus
 from config_store import Config
@@ -38,42 +39,58 @@ def _wifi_fallback():
 
 
 def main():
+    act_led.setup()
+    act_led.booting()
+
     print("\nThe Mill Phone — Pi build")
     print("Audio out: onboard 3.5mm jack -> handset speaker (no I2S amp)")
 
-    cfg = Config().load()
-    player = AudioPlayer(cfg)
-
-    leds = LedController()
-    leds.setup()
-
-    controller = HandsetController(player)
+    leds = None
     try:
-        controller.setup()
-    except Exception as e:                       # not on a Pi, or GPIO unavailable
-        print("GPIO unavailable (%s) — buttons disabled, web/console still work" % e)
+        cfg = Config().load()
+        player = AudioPlayer(cfg)
 
-    leds.set_sources(player, controller)
+        leds = LedController()
+        leds.setup()
 
-    start_web(player, cfg, controller, leds)
-    threading.Thread(target=_wifi_fallback, daemon=True, name="wifi-fallback").start()
-
-    print(run_command("help", player, cfg, controller))
-    print("\nType commands below (or Ctrl-C to quit):")
-
-    # Interactive console if we have a terminal; otherwise idle for systemd.
-    if sys.stdin and sys.stdin.isatty():
+        controller = HandsetController(player)
         try:
-            for line in sys.stdin:
-                line = line.strip()
-                if line:
-                    print(run_command(line, player, cfg, controller))
-        except KeyboardInterrupt:
-            pass
-    else:
-        signal.pause()
+            controller.setup()
+        except Exception as e:
+            print("GPIO unavailable (%s) — buttons disabled, web/console still work" % e)
 
-    import act_led
+        leds.set_sources(player, controller)
+        controller.set_leds(leds)
+
+        start_web(player, cfg, controller, leds)
+        threading.Thread(target=_wifi_fallback, daemon=True, name="wifi-fallback").start()
+
+        print(run_command("help", player, cfg, controller))
+        print("\nType commands below (or Ctrl-C to quit):")
+
+        if sys.stdin and sys.stdin.isatty():
+            try:
+                for line in sys.stdin:
+                    line = line.strip()
+                    if line:
+                        print(run_command(line, player, cfg, controller))
+            except KeyboardInterrupt:
+                pass
+        else:
+            signal.pause()
+
+    except Exception:
+        act_led.error()
+        if leds and leds.status_available:
+            try:
+                leds._status_px[0] = (180, 0, 0)
+                leds._status_px.show()
+            except Exception:
+                pass
+        import traceback
+        traceback.print_exc()
+        raise
+
     act_led.restore()
     print("\nShutting down.")
 

@@ -42,6 +42,15 @@ def setup():
     return True
 
 
+def booting():
+    global _state
+    if _state == "booting":
+        return
+    _write("trigger", "none")
+    _write("brightness", "1")
+    _state = "booting"
+
+
 def idle():
     global _state
     if _state == "idle":
@@ -58,6 +67,16 @@ def playing():
     _write("delay_on",  "150")
     _write("delay_off", "150")
     _state = "playing"
+
+
+def error():
+    global _state
+    if _state == "error":
+        return
+    _write("trigger", "timer")
+    _write("delay_on",  "100")
+    _write("delay_off", "100")
+    _state = "error"
 
 
 def restore():
