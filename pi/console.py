@@ -168,12 +168,22 @@ def run_command(raw, player, cfg, controller=None, leds=None):
                 int(dur) // 60, int(dur) % 60, size))
 
     if lc == "config":
-        return ("-- Settings --------------------------------\n"
-                "  gain:       %.2f\n  testgain:   %.2f\n  fadein:     %.0fms\n"
-                "  fadeout:    %.0fms\n  startdelay: %dms\n"
-                "--------------------------------------------" % (
-                cfg.master_gain, cfg.test_gain, cfg.fade_in_ms,
-                cfg.fade_out_ms, cfg.start_delay))
+        lines = [
+            "-- Settings --------------------------------",
+            "  gain:       %.2f" % cfg.master_gain,
+            "  testgain:   %.2f" % cfg.test_gain,
+            "  fadein:     %.0fms" % cfg.fade_in_ms,
+            "  fadeout:    %.0fms" % cfg.fade_out_ms,
+            "  startdelay: %dms" % cfg.start_delay,
+            "  ledbrightness: %.2f" % cfg.led_brightness,
+            "-- Buttons ---------------------------------",
+        ]
+        for i in range(hwconfig.NUM_BUTTONS):
+            lines.append("  btn %d: %-30s  gain=%.2f  loop=%s" % (
+                i + 1, cfg.button_files[i] or "(unassigned)",
+                cfg.button_gain[i], "on" if cfg.button_loop[i] else "off"))
+        lines.append("--------------------------------------------")
+        return "\n".join(lines)
 
     if lc.startswith("led"):
         if not leds:
