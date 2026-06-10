@@ -46,6 +46,10 @@ tr.expandable:hover td{background:rgba(255,255,255,.02)}
 .sub-plays{display:none;background:#14142a}
 .sub-plays td{padding:5px 10px 5px 28px;font-size:.82em;color:#aaa;border-bottom:1px solid #1a1a2e}
 .toggle-btn{background:none;border:none;color:#555;cursor:pointer;padding:0 4px;font-size:.8em}
+th.sortable{cursor:pointer;user-select:none}
+th.sortable:hover{color:#cdd6f4}
+th.sort-active{color:#e94560}
+.sort-arrow{font-size:.7em;margin-left:3px;opacity:.7}
 
 .btn{padding:7px 16px;border:none;border-radius:5px;cursor:pointer;font-size:.85em;font-weight:600;text-decoration:none;display:inline-block}
 .btn-secondary{background:#0f3460;color:#e0e0e0}
@@ -130,9 +134,18 @@ tr.expandable:hover td{background:rgba(255,255,255,.02)}
 <!-- ── SESSIONS ──────────────────────────────────────────────────────────────── -->
 <div id="page-sessions" class="page">
   <div class="card">
-    <div class="card-title">Sessions <span style="color:#555;font-weight:400;font-style:italic;font-size:.95em">(most recent first — click row to expand plays)</span></div>
+    <div class="card-title" style="display:flex;align-items:center;justify-content:space-between">
+      <span>Sessions <span style="color:#555;font-weight:400;font-style:italic;font-size:.95em">(click row to expand plays)</span></span>
+      <button class="btn btn-secondary" id="expandAllBtn" onclick="toggleExpandAll()"
+              style="padding:3px 10px;font-size:.75em;flex-shrink:0">Expand all</button>
+    </div>
     <table>
-      <thead><tr><th>#</th><th id="sessTimeHeader">Start (UTC)</th><th>Duration</th><th>Plays</th></tr></thead>
+      <thead><tr>
+        <th>#</th>
+        <th id="sessTimeHeader" class="sortable sort-active" onclick="sortSessions('start_time')">Start (UTC)<span class="sort-arrow" id="arr-start_time">↓</span></th>
+        <th class="sortable" onclick="sortSessions('duration_s')">Duration<span class="sort-arrow" id="arr-duration_s"></span></th>
+        <th class="sortable" onclick="sortSessions('play_count')">Plays<span class="sort-arrow" id="arr-play_count"></span></th>
+      </tr></thead>
       <tbody id="sessionTable"><tr><td colspan="4" class="empty">Loading…</td></tr></tbody>
     </table>
   </div>
@@ -154,6 +167,8 @@ let _charts     = {};
 let _tl         = {};
 let _sess       = [];
 let _useLocalTz = false;
+let _sortKey    = 'start_time';
+let _sortDir    = 'desc';
 
 const _localTzName = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const _offsetH     = -new Date().getTimezoneOffset() / 60;  // hours ahead of UTC
@@ -233,14 +248,22 @@ function renderTimeline() {
 
 function renderSessions() {
   const label = _useLocalTz ? _localTzName : 'UTC';
-  document.getElementById('sessTimeHeader').textContent = 'Start (' + label + ')';
+  document.getElementById('sessTimeHeader').innerHTML =
+    'Start (' + label + ')<span class="sort-arrow" id="arr-start_time">' +
+    (_sortKey === 'start_time' ? (_sortDir === 'desc' ? '↓' : '↑') : '') + '</span>';
+
+  const sorted = [..._sess].sort((a, b) => {
+    const av = a[_sortKey] ?? (_sortKey === 'start_time' ? '' : 0);
+    const bv = b[_sortKey] ?? (_sortKey === 'start_time' ? '' : 0);
+    return _sortDir === 'desc' ? (bv > av ? 1 : -1) : (av > bv ? 1 : -1);
+  });
 
   const st = document.getElementById('sessionTable');
   if (!_sess.length) {
     st.innerHTML = '<tr><td colspan="4" class="empty">No sessions yet</td></tr>';
     return;
   }
-  st.innerHTML = _sess.map((s, i) => {
+  st.innerHTML = sorted.map((s, i) => {
     const playsHtml = (s.plays || []).map(p => `
       <tr class="sub-plays" data-sess="${i}">
         <td></td>
@@ -258,6 +281,35 @@ function renderSessions() {
       </tr>
       ${playsHtml}`;
   }).join('');
+}
+
+function sortSessions(key) {
+  if (_sortKey === key) {
+    _sortDir = _sortDir === 'desc' ? 'asc' : 'desc';
+  } else {
+    _sortKey = key;
+    _sortDir = 'desc';
+  }
+  // Update header styles
+  ['start_time','duration_s','play_count'].forEach(k => {
+    const th  = document.querySelector('[onclick="sortSessions(\''+k+'\')"]');
+    const arr = document.getElementById('arr-' + k);
+    if (!th || !arr) return;
+    th.classList.toggle('sort-active', k === _sortKey);
+    arr.textContent = k === _sortKey ? (_sortDir === 'desc' ? '↓' : '↑') : '';
+  });
+  renderSessions();
+}
+
+function toggleExpandAll() {
+  const subs = document.querySelectorAll('.sub-plays');
+  const btn  = document.getElementById('expandAllBtn');
+  const anyHidden = Array.from(subs).some(el => el.style.display !== 'table-row');
+  subs.forEach(el => el.style.display = anyHidden ? 'table-row' : 'none');
+  document.querySelectorAll('.toggle-btn').forEach(b => {
+    b.innerHTML = anyHidden ? '&#9660;' : '&#9654;';
+  });
+  btn.textContent = anyHidden ? 'Collapse all' : 'Expand all';
 }
 
 function toggleSubs(i) {
