@@ -4,3 +4,7 @@
 
 # macOS
 .DS_Store
+
+# Pi runtime data — Pi owns these, not git
+backup/
+pi/analytics.db

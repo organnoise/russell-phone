@@ -1,3 +1,7 @@
+---
+title: Artist Guide
+---
+
 # The Mill Phone — Artist Guide
 
 ## What it does

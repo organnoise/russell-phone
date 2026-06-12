@@ -1,3 +1,7 @@
+---
+title: Technical Reference
+---
+
 # The Mill Phone — Technical Reference
 
 ## Hardware
